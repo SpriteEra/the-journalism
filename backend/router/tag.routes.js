@@ -11,10 +11,10 @@ const perm = (k) => [isAuthenticated, requirePermission(k)];
 
 export async function tagPublicRouter(app) {
     // /api/v1/tags  (public)
-    app.get('/', getTags);
-    app.get('/popular', getPopularTags);
-    app.get('/:slug', getTagBySlug);
-    app.get('/:slug/news', getTagNews);
+    // app.get('/', getTags);
+    // app.get('/popular', getPopularTags);
+    // app.get('/:slug', getTagBySlug);
+    // app.get('/:slug/news', getTagNews);
 }
 
 export async function tagAdminRouter(app) {

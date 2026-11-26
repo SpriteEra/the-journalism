@@ -16,7 +16,6 @@ import socketPlugin from './plugins/socket.js';
 
 import newsRouter from './router/news.routes.js';
 import YtRouter from './router/yt-news.routes.js';
-import { AdvertisementRoutes } from './router/advertisement.routes.js';
 import adminRoutes from './router/admin.routes.js';
 import userRoute from './router/user.routes.js';
 import scheduleNewsRouter from './router/scheduleNews.routes.js';
@@ -123,7 +122,7 @@ export async function buildApp({ logger, sockets = true } = {}) {
     app.register(PublicRouter, { prefix: '/api/v1/' });
     app.register(pushNotificationRouter, { prefix: '/api/v1' });
     app.register(YtRouter, { prefix: '/api/v1/yt' });
-    app.register(AdvertisementRoutes, { prefix: '/api/v1/ads' });
+    // app.register(AdvertisementRoutes, { prefix: '/api/v1/ads' });
 
     for (const plugin of [
         adminRoutes, userRoute, scheduleNewsRouter, analyticsRouter, TitleAdvertisementRoutes, eventNewsRouter,

@@ -128,34 +128,6 @@ const listNews = async (filter, req) => {
 
 // navbar menu: category tree
 
-export const getPopularTags = tryCatch(async (req, res) => {
-    const days = clampInt(req.query.days, 7, 1, 90);
-    const limit = clampInt(req.query.limit, 20, 1, 100);
-
-    const data = await cached(`tags:popular:${days}:${limit}`, 300, async () => {
-        const since = new Date(Date.now() - days * 86400000);
-        const tags = await News.aggregate([
-            { $match: { ...PUBLIC_Q, post_time: { $gte: since }, 'tags.0': { $exists: true } } },
-            { $project: { tags: 1, reads: { $ifNull: ['$activity.total_reads', 0] } } },
-            { $unwind: '$tags' },
-            { $group: { _id: '$tags', news: { $sum: 1 }, views: { $sum: '$reads' } } },
-            {
-                $lookup: {
-                    from: 'tags', localField: '_id', foreignField: '_id', as: 't',
-                    pipeline: [{ $match: { isActive: true, isDeleted: false } }, { $project: { title: 1, slug: 1, isFeatured: 1 } }],
-                }
-            },
-            { $unwind: '$t' },
-            { $sort: { 't.isFeatured': -1, news: -1, views: -1 } },
-            { $limit: limit },
-            { $project: { _id: 0, id: '$_id', title: '$t.title', slug: '$t.slug', isFeatured: '$t.isFeatured', news: 1, views: 1 } },
-        ]);
-        return { days, tags };
-    }, { stale: 600 });
-
-    setPublicCache(res, 300);
-    res.status(200).json({ success: true, ...data });
-});
 
 
 
@@ -978,4 +950,114 @@ export const searchNews = tryCatch(async (req, res) => {
         live: liveRows.map(toLiveCard),
         tags: tags.slice(0, TAG_LIMIT).map((t) => ({ id: String(t._id), title: t.title, slug: t.slug, image: t.image || '' })),
     });
+});
+
+
+// tags 
+export const getPopularTags = tryCatch(async (req, res) => {
+    const days = clampInt(req.query.days, 7, 1, 90);
+    const limit = clampInt(req.query.limit, 20, 1, 100);
+
+    const data = await cached(`tags:popular:${days}:${limit}`, 300, async () => {
+        const since = new Date(Date.now() - days * 86400000);
+        const tags = await News.aggregate([
+            { $match: { ...PUBLIC_Q, post_time: { $gte: since }, 'tags.0': { $exists: true } } },
+            { $project: { tags: 1, reads: { $ifNull: ['$activity.total_reads', 0] } } },
+            { $unwind: '$tags' },
+            { $group: { _id: '$tags', news: { $sum: 1 }, views: { $sum: '$reads' } } },
+            {
+                $lookup: {
+                    from: 'tags', localField: '_id', foreignField: '_id', as: 't',
+                    pipeline: [{ $match: { isActive: true, isDeleted: false } }, { $project: { title: 1, slug: 1, isFeatured: 1 } }],
+                }
+            },
+            { $unwind: '$t' },
+            { $sort: { 't.isFeatured': -1, news: -1, views: -1 } },
+            { $limit: limit },
+            { $project: { _id: 0, id: '$_id', title: '$t.title', slug: '$t.slug', isFeatured: '$t.isFeatured', news: 1, views: 1 } },
+        ]);
+        return { days, tags };
+    }, { stale: 600 });
+
+    setPublicCache(res, 300);
+    res.status(200).json({ success: true, ...data });
+});
+
+
+export const getTags = tryCatch(async (req, res) => {
+    const page = clamp(req.query.page, 1, 1, 100000); const limit = clamp(req.query.limit, 50, 1, 200);
+
+    const search = String(req.query.search || '').trim().slice(0, 60);
+    const featured = req.query.featured === 'true';
+
+    const data = await cached(`tags:list:${search}:${featured}:${page}:${limit}`, 120, async () => {
+
+        const rx = search ? new RegExp(escapeRegex(search), 'i') : null;
+
+        const q = {
+            isDeleted: false,
+            isActive: true,
+            ...(featured ? { isFeatured: true } : {}),
+            ...(rx ? { $or: [{ title: rx }, { aliases: rx }] } : {})
+        };
+
+        const rows = await Tag.find(q)
+            .sort({ isFeatured: -1, title: 1 })
+            .skip((page - 1) * limit)
+            .limit(limit + 1)
+            .select('title slug description image language isFeatured')
+            .lean();
+
+        return {
+            tags: rows.slice(0, limit).map((t) => publicTag(t)), hasMore: rows.length > limit, page, limit
+        };
+    }, { stale: 300 });
+    setPublicCache(res, 120);
+    res.status(200).json({ success: true, ...data });
+});
+
+
+
+
+/** slug -> live tag; a merged tag answers with the tag it was merged into (old links keep working). */
+const resolveSlug = async (slug) => {
+    let tag = await Tag.findOne({
+        slug: String(slug || '')
+            .toLowerCase()
+    })
+        .lean();
+
+    let mergedFrom = null;
+
+    for (let hop = 0; tag && tag.mergedInto && hop < 3; hop++) { mergedFrom = mergedFrom || tag.slug; tag = await Tag.findById(tag.mergedInto).lean(); }
+    if (!tag || tag.isDeleted || !tag.isActive)
+        return { tag: null };
+    return { tag, mergedFrom };
+};
+
+// GET /tags/:slug   – the tag + its SEO block
+export const getTagBySlug = tryCatch(async (req, res) => {
+    const { tag, mergedFrom } = await resolveSlug(req.params.slug);
+
+    if (!tag) throw new ErrorHandler(404, 'Tag not found');
+    const url = buildUrl('tag', { slug: tag.slug });
+    const meta = resolveSeo({ seo: tag.seo || {}, title: tag.title, description: tag.description, image: tag.image, url, ogType: 'website' });
+
+    const jsonLd = assembleJsonLd(
+        collectionLd({ name: tag.seo?.metaTitle || tag.title, description: tag.seo?.metaDescription || tag.description, url }),
+        { seo: tag.seo || {}, breadcrumbs: [{ name: 'Home', url: seoConfig.siteUrl() || '/' }, { name: tag.title, url }] },
+    );
+
+    setPublicCache(res, 120);
+    res.status(200).json({ success: true, tag: publicTag(tag), canonicalSlug: tag.slug, mergedFrom, seo: { meta, jsonLd, settings: tag.seo } });
+});
+
+// GET /tags/:slug/news?page=&limit=
+export const getTagNews = tryCatch(async (req, res) => {
+    const { tag } = await resolveSlug(req.params.slug);
+    if (!tag) throw new ErrorHandler(404, 'Tag not found');
+    const page = clamp(req.query.page, 1, 1, 100000); const limit = clamp(req.query.limit, 12, 1, 50);
+    const rows = await News.find({ ...PUBLIC_NEWS, tags: tag._id }).sort({ post_time: -1, _id: -1 }).skip((page - 1) * limit).limit(limit + 1).select(CARD).lean();
+    setPublicCache(res, 60);
+    res.status(200).json({ success: true, tag: publicTag(tag), news: rows.slice(0, limit), hasMore: rows.length > limit, page, limit });
 });

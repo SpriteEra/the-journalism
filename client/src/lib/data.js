@@ -131,15 +131,15 @@ export async function getSectionNews(type, slug, { page = 1, limit = 12 } = {}) 
 /** a topic page: { tag, canonicalSlug, seo, items, hasMore } */
 export async function getTopic(slug, { page = 1 } = {}) {
   const [meta, list] = await Promise.all([
-    apiGetOrNull(`/tags/${encodeURIComponent(slug)}`, { revalidate: TTL.list() }),
-    apiGetOrNull(`/tags/${encodeURIComponent(slug)}/news`, { params: { page, limit: 12 }, revalidate: 30 }),
+    apiGetOrNull(`/news/tags/${encodeURIComponent(slug)}`, { revalidate: TTL.list() }),
+    apiGetOrNull(`/news/tags/${encodeURIComponent(slug)}/news`, { params: { page, limit: 12 }, revalidate: 30 }),
   ]);
   if (!meta?.tag) return null;
   return { tag: meta.tag, canonicalSlug: meta.canonicalSlug || meta.tag.slug, seo: meta.seo || {}, items: toCards(list?.news), hasMore: Boolean(list?.hasMore), page };
 }
 
 export async function getPopularTopics({ limit = 12, days = 7 } = {}) {
-  const r = await safe(apiGet("/tags/popular", { params: { limit, days }, revalidate: 300 }), { tags: [] });
+  const r = await safe(apiGet("/news/tags/popular", { params: { limit, days }, revalidate: 300 }), { tags: [] });
   return (r.tags || []).map((t) => ({ id: String(t.id || t.slug), label: t.title, slug: t.slug }));
 }
 
@@ -222,13 +222,13 @@ export async function getNextLive(slug, { limit = 1 } = {}) {
 // ───────────────────────── ads ─────────────────────────
 /** { banner:[{image,href}], side:[…], detail:[…] } */
 export async function getAds() {
-  const r = await safe(apiGet("/ads/get-advertisement", { revalidate: 120 }), {});
+  const r = await safe(apiGet("/news/get-advertisement", { revalidate: 120 }), {});
   const map = (list) => (list || []).map((a) => ({ image: a?.banner?.url || "", href: a?.link || "" })).filter((a) => a.image);
   return { banner: map(r.bannerAds), side: map(r.sideAds), detail: map(r.detailAds) };
 }
 
 /** text ads shown with the headlines */
 export async function getTitleAds() {
-  const r = await safe(apiGet("/ads/get-title-advertisement", { revalidate: 120 }), {});
+  const r = await safe(apiGet("/news/get-title-advertisement", { revalidate: 120 }), {});
   return (r.data || []).map((a) => ({ title: a.title, href: a.link })).filter((a) => a.title);
 }
