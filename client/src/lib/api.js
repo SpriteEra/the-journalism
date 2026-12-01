@@ -24,21 +24,64 @@ const query = (params) => {
 
 export const apiUrl = (path, params) => `${apiBase()}${path.startsWith("/") ? path : `/${path}`}${query(params)}`;
 
-export async function apiGet(path, { params, revalidate = 60, tags, timeout = 8000, method = "GET", body, headers } = {}) {
-  const init = {
-    method,
-    headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}), ...headers },
-    signal: AbortSignal.timeout(timeout),
-    ...(body ? { body: JSON.stringify(body) } : {}),
-    ...(revalidate === 0 ? { cache: "no-store" } : { next: { revalidate, ...(tags ? { tags } : {}) } }),
-  };
-  let res;
-  try { res = await fetch(apiUrl(path, params), init); }
-  catch (e) { throw new ApiError(e?.name === "TimeoutError" ? "The server took too long to answer" : "Could not reach the server", 503); }
+export function apiGet(
+  path,
+  {
+    params,
+    revalidate = 60,
+    tags,
+    timeout = 8000,
+    method = "GET",
+    body,
+    headers,
+  } = {}
+) {
+  const url = apiUrl(path, params);
 
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(data?.message || data?.error || `Request failed (${res.status})`, res.status, data);
-  return data;
+  const request = (async () => {
+    const init = {
+      method,
+      headers: {
+        Accept: "application/json",
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      signal: AbortSignal.timeout(timeout),
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(revalidate === 0
+        ? { cache: "no-store" }
+        : { next: { revalidate, ...(tags ? { tags } : {}) } }),
+    };
+
+    let res;
+
+    try {
+      res = await fetch(url, init);
+    } catch (e) {
+      throw new ApiError(
+        e?.name === "TimeoutError"
+          ? "The server took too long to answer"
+          : "Could not reach the server",
+        503
+      );
+    }
+
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok) {
+      throw new ApiError(
+        data?.message || data?.error || `Request failed (${res.status})`,
+        res.status,
+        data
+      );
+    }
+
+    return data;
+  })();
+
+  request.url = url;
+
+  return request;
 }
 
 export async function apiGetOrNull(path, opts) {
@@ -48,6 +91,15 @@ export async function apiGetOrNull(path, opts) {
 
 /** Await a promise and return `fallback` if it fails: one broken widget must not take the whole page down. */
 export async function safe(promise, fallback) {
-  try { return await promise; }
-  catch (e) { console.error(`[api] ${e?.message || e}`); return fallback; }
+  try {
+    return await promise;
+  } catch (e) {
+    console.error("[api] Request failed:", {
+      url: promise?.url || "unknown",
+      status: e?.status || 500,
+      message: e?.message || e,
+    });
+
+    return fallback;
+  }
 }

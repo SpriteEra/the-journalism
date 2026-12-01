@@ -20,7 +20,7 @@ export async function POST(request, { params }) {
 
   try {
     try {
-      const data = await apiGet(`/news/increment-count/${type}/${encodeURIComponent(id)}`, { revalidate: 0, timeout: 4000, headers: forwarded });
+      const data = await apiGet(`/increment-count/${type}/${encodeURIComponent(id)}`, { revalidate: 0, timeout: 4000, headers: forwarded });
     } catch (e) {
       console.error(`[ReadBeacon:${type}] ${id} FAILED:`, e?.status ?? "", e?.message ?? e);
     }

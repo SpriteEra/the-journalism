@@ -16,7 +16,7 @@ import Image from "next/image";
 
 const AuthorCard = ({ author, label = "लेखक के बारे में", className = "" }) => {
     if (!author || !author.fullName) return null;
-    const { fullName, about, profile, username } = author;
+    const { fullName, about, profile, username, designation } = author;
 
 
     return (
@@ -41,6 +41,7 @@ const AuthorCard = ({ author, label = "लेखक के बारे मे�
                 <Link href={`/author/${username}`} className={`text-2xl font-bold leading-normal text-black lg:text-3xl block transition-colors hover:text-primary`}>
                     {fullName}
                 </Link>
+                {designation && <p className="-mt-1 text-xs font-medium leading-normal text-primary">{designation}</p>}
 
                 {about && (
                     <p className="lg:mt-1 line-clamp-2 text-sm leading-snug text-black/65 lg:text-lg lg:leading-6.25">

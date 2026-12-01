@@ -203,6 +203,12 @@ export default function NewsPreview({ open, onClose, news }) {
                       <span className={cn("block text-2xl font-bold leading-normal text-black transition-colors hover:text-primary", lg && "text-3xl")}>
                         {authorName}
                       </span>
+                      {
+                        authorRole && (
+                          <span className={"text-xs text-red-600"}>
+                            {authorRole}
+                          </span>)
+                      }
                       {authorBio && (
                         <p className={cn("line-clamp-2 text-sm leading-snug text-black/65", lg && "mt-1 text-lg leading-6")}>
                           {authorBio}

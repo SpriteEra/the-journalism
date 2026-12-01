@@ -84,7 +84,7 @@ export default function NewsList({ title, description, draft = false, needApprov
       const full = await fetchSingleNews(n.news_id);
       const nm = (list, pick) => (list || []).map(pick).filter(Boolean);
       const a = full.author || {};
-
+      console.log(a)
       setPreview({
         title: full.title, banner: full.banner, description: full.description, content: full.content, imageRef: full.imageRef, isVideo: full.isVideo, video: full.video,
         location: full.location, keywords: full.keywords, createdAt: full.post_time || full.createdAt,

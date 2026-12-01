@@ -25,6 +25,7 @@ export default function Topbar({ onOpenMenu }) {
   const { theme, resolved, setTheme } = useTheme();
   const { t } = useTranslation();
 
+  console.log(user)
   const logout = async () => {
     const id = toast.loading("Logging out…");
     try { await httpClient.post("/log-out"); } catch { /* the session is dropped locally either way */ }
@@ -55,15 +56,16 @@ export default function Topbar({ onOpenMenu }) {
           trigger={
             <button className="flex items-center gap-2 rounded-full p-1 pr-1 hover:bg-surface-2 focus-ring sm:pr-3" aria-label="Account menu">
               <Avatar name={user?.username} src={user?.profile} size="sm" />
-              <span className="hidden max-w-28 truncate text-sm font-medium text-fg sm:block">{user?.username}</span>
+              <span className="hidden max-w-28 truncate text-sm font-medium text-fg sm:block">{user?.fullName}</span>
             </button>
           }
           width="w-60"
         >
           <div className="px-3 py-2.5">
-            <p className="truncate text-sm font-semibold text-fg">{user?.username}</p>
+            <p className="truncate text-sm font-semibold text-fg">{user?.fullName}</p>
             <p className="truncate text-xs text-fg-subtle">{user?.email}</p>
             <Badge tone="primary" size="sm" className="mt-1.5 capitalize">{user?.role}</Badge>
+            <span className="text-xs text-fg-subtle ml-1">@{user?.username}</span>
           </div>
           <MenuSeparator />
           <MenuItem as={Link} to="/dashboard/profile" icon={User}>{t("My profile")}</MenuItem>

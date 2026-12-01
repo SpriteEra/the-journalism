@@ -196,7 +196,7 @@ const Navbar = ({ items = [], topics = [] }) => {
                             alt="The Journalism Logo"
                             width={300}
                             height={48}
-                            className="h-7 sm:h-12 w-fit object-contain"
+                            className="h-12 sm:h-12 w-fit object-contain"
                         />
                     </Link>
 
@@ -344,7 +344,7 @@ const Navbar = ({ items = [], topics = [] }) => {
 
                     <aside className="absolute left-0 top-0 flex h-full w-70 max-w-[85%] flex-col bg-white shadow-xl">
                         <div className="flex h-14 items-center justify-between border-b border-gray-200 px-4">
-                            <Image src={'/logo.png'} className="h-6 w-fit object-contain" width={200} height={25} alt="The Journalism" />
+                            <Image src={'/logo.png'} className="h-9 w-fit object-contain" width={200} height={25} alt="The Journalism" />
                             <button type="button" aria-label="Close menu" onClick={() => setDrawerOpen(false)}>
                                 <X className="size-6" />
                             </button>

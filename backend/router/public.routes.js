@@ -1,5 +1,5 @@
 import { getAdvertisement } from "../controller/advertisement.controller.js";
-import { getAuthorNews, getAuthorPublic, getCategoryBySlug, getCategoryTree, getFeaturedPublic, getHomeNews, getLatestNews, getLatestShortVideos, getLiveNewsBySlug, getLiveNewsList, getLiveNewsNext, getNextShortVideos, getPopularTags, getRelatedNews, getRelatedYtNews, getShortVideoBySlug, getShortVideos, getSingleNews, getStateBySlug, getStates, getTagBySlug, getTagNews, getTags, getVideoNews, getYtNews, incrementCount, searchNews } from "../controller/public.controller.js";
+import { getAuthorNews, getAuthorPublic, getCategoryBySlug, getCategoryTree, getFeaturedPublic, getHomeNews, getHomeSectionsPublic, getLatestNews, getLatestShortVideos, getLiveNewsBySlug, getLiveNewsList, getLiveNewsNext, getNewsByTaxonomy, getNextShortVideos, getPopularTags, getRelatedNews, getRelatedYtNews, getShortVideoBySlug, getShortVideos, getSingleNews, getStateBySlug, getStates, getTagBySlug, getTagNews, getTags, getVideoNews, getYtNews, incrementCount, searchNews } from "../controller/public.controller.js";
 import { getTitleAdvertisement } from "../controller/titleadvertisement.controller.js";
 
 export default PublicRouter;
@@ -27,10 +27,6 @@ async function PublicRouter(app) {
     app.get('/yt/video-news/:news_id', getYtNews);
     app.get('/yt/related-news/:news_id', getRelatedYtNews);
 
-    app.get('/taxonomy/categories/:slug', getCategoryBySlug);
-    app.get('/taxonomy/categories', getCategoryTree);
-    app.get('/taxonomy/states', getStates);
-    app.get('/taxonomy/states/:slug', getStateBySlug);
 
     app.get('/authors/:username', getAuthorPublic);
     app.get('/authors/:username/news', getAuthorNews);
@@ -42,4 +38,12 @@ async function PublicRouter(app) {
     app.get('/tags/popular', getPopularTags);
     app.get('/tags/:slug', getTagBySlug);
     app.get('/tags/:slug/news', getTagNews);
+
+
+    app.get('/taxonomy/categories/:slug', getCategoryBySlug);
+    app.get('/taxonomy/categories', getCategoryTree);
+    app.get('/taxonomy/states', getStates);
+    app.get('/taxonomy/states/:slug', getStateBySlug);
+    app.get('/home-sections', getHomeSectionsPublic);
+    app.get('/:type/:slug/news', getNewsByTaxonomy);
 }

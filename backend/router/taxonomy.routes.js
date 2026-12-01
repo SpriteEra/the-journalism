@@ -22,9 +22,9 @@ export async function taxonomyPublicRouter(app) {
     // app.get('/states', getStates);
     // app.get('/states/:slug', getStateBySlug);
 
-    app.get('/districts/:slug', getDistrictBySlug);
-    app.get('/home-sections', getHomeSectionsPublic);          // ordered home page sections + their latest news
-    app.get('/:type/:slug/news', getNewsByTaxonomy);
+    // app.get('/districts/:slug', getDistrictBySlug);
+    // app.get('/home-sections', getHomeSectionsPublic);          // ordered home page sections + their latest news
+    // app.get('/:type/:slug/news', getNewsByTaxonomy);
 }
 
 export async function taxonomyAdminRouter(app) {

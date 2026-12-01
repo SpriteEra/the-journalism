@@ -791,7 +791,9 @@ export const searchNewsForLinking = tryCatch(async (req, res) => {
 
 export const getSingleNewsReporter = tryCatch(async (req, res) => {
     const news = await News.findOne({ news_id: req.query.news_id })
-        .populate('author', 'username profile email designation about _id').populate('updatedBy', 'username _id').populate('approved_by', 'username _id')
+        .populate('author', 'username profile fullName email designation about _id')
+        .populate('updatedBy', 'username fullName _id')
+        .populate('approved_by', 'username fullName _id')
         .populate({ path: 'relatedNews', select: 'news_id title banner -_id' })
         .populate(TAXONOMY_POPULATE);
 

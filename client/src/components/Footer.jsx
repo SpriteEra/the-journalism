@@ -81,7 +81,7 @@ export default function Footer() {
                             alt=""
                             width={300}
                             height={48}
-                            className="h-8 w-fit object-contain sm:h-16"
+                            className="h-14 w-fit object-contain sm:h-16"
                         />
                     </Link>
 

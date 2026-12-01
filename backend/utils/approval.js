@@ -49,7 +49,6 @@ export const notifyApprovers = (req, { perms, label, title, link, type = 'newsAd
     (async () => {
         try {
             const ids = await approverIds(perms, req.user?._id);
-            console.log(ids)
             // IMPORTANT: an empty targetIds makes the service fall back to "all", so never call it with none
             if (!ids.length) return console.warn(`[approval] no approver found for ${perms.join(', ')}`);
             await NotificationService.sendNewsNotification({ title, author: req.user?.username }, type, {

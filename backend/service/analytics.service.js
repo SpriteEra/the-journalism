@@ -212,8 +212,12 @@ export const reporters = async ({ start, end }, sort = 'views', limit = 20) => {
         },
         { $project: { published: 1, views: 1, last: 1, activeDays: { $size: '$days' }, approved: 1, approvalMs: 1 } },
     ]);
-    const users = await User.find({ _id: { $in: rows.map((r) => r._id) } }).select('username fullName profile role trusted is_blocked').lean();
+    const users = await User.find({ _id: { $in: rows.map((r) => r._id) } })
+        .select('username fullName profile role trusted is_blocked')
+        .lean();
+
     const uMap = new Map(users.map((u) => [String(u._id), u]));
+
     return rows.map((r) => ({
         reporter: uMap.get(String(r._id)) || { _id: r._id, username: '(deleted user)' },
         published: r.published, views: r.views, avgViews: round(r.views / r.published), activeDays: r.activeDays, lastPublishedAt: r.last,
@@ -232,9 +236,15 @@ export const approval = async ({ start, end }) => {
             { $sort: { approved: -1 } }, { $limit: 10 },
         ]),
     ]);
+
     const age = (h) => queue.filter((q) => (now - q.createdAt) / 3600000 >= h).length;
-    const editors = await User.find({ _id: { $in: done.map((d) => d._id) } }).select('username fullName').lean();
+
+    const editors = await User.find({ _id: { $in: done.map((d) => d._id) } })
+        .select('username fullName')
+        .lean();
+
     const eMap = new Map(editors.map((e) => [String(e._id), e]));
+
     return {
         pending: queue.length,
         aging: { over6h: age(6), over24h: age(24), over72h: age(72) },
@@ -269,6 +279,7 @@ export const topArticles = async ({ start, end }, limit = 10, by = 'views') => {
         .populate('author', 'username -_id').populate('category', 'name slug -_id')
         .select('news_id title banner post_time activity.total_reads activity.total_today_count author category -_id').lean();
 };
+
 // ───────────────────────── everything the admin home needs, in one payload ─────────────────────────
 const dashboardFull = async (range) => {
     const [ov, ts, cats, states, districts, reps, appr, hm, top, quiet, tags] = await Promise.all([

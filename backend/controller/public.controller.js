@@ -366,6 +366,42 @@ export const getStates = tryCatch(async (req, res) => {
     res.status(200).json({ success: true, states });
 });
 
+export const getNewsByTaxonomy = tryCatch(async (req, res) => {
+    const { type, slug } = req.params;
+    let filter;
+    if (type === 'category') {
+        const c = await Category.findOne({ slug, isDeleted: false, isActive: true }).lean();
+        if (!c) throw new ErrorHandler(404, 'Category not found');
+        const kids = await Category.find({ parent: c._id }).select('_id').lean();
+        filter = c.parent ? { subCategory: c._id } : { $or: [{ category: c._id }, { subCategory: { $in: kids.map((k) => k._id) } }] };
+    } else if (type === 'state') {
+        const s = await State.findOne({ slug, isActive: true }).lean();
+        if (!s) throw new ErrorHandler(404, 'State not found');
+        filter = { state: s._id };
+    } else if (type === 'district') {
+        const d = await District.findOne({ slug, isActive: true }).lean();
+        if (!d) throw new ErrorHandler(404, 'District not found');
+        filter = { district: d._id };
+    } else throw new ErrorHandler(400, 'type must be category, state or district');
+    setPublicCache(res, 30);
+    res.status(200).json({ success: true, ...(await listNews(filter, req)) });
+});
+
+export const getHomeSectionsPublic = tryCatch(async (req, res) => {
+    const sections = await cached('home:sections', 120, async () => {
+        const rows = await HomeSection.find({ isActive: true }).sort({ order: 1 }).lean();
+        const built = await Promise.all(rows.map(async (s) => {
+            const target = await resolveFilter(s);
+            if (!target) return null;
+            const news = await News.find({ ...PUBLIC_Q, ...target.filter })
+                .sort({ post_time: -1, _id: -1 }).limit(s.limit).select(NEWS_FIELDS).lean();
+            return { _id: s._id, kind: s.kind, title: s.title || target.name, slug: target.slug, order: s.order, news };
+        }));
+        return built.filter(Boolean);
+    });
+    setPublicCache(res, 60);
+    res.status(200).json({ success: true, sections });
+});
 
 // news-article
 const TAXONOMY_POPULATE = [
@@ -952,7 +988,7 @@ export const searchNews = tryCatch(async (req, res) => {
     });
 });
 
-
+const publicTag = (t, extra = {}) => ({ id: t._id, title: t.title, slug: t.slug, description: t.description, image: t.image, language: t.language, isFeatured: t.isFeatured, ...extra });
 // tags 
 export const getPopularTags = tryCatch(async (req, res) => {
     const days = clampInt(req.query.days, 7, 1, 90);
@@ -985,7 +1021,8 @@ export const getPopularTags = tryCatch(async (req, res) => {
 
 
 export const getTags = tryCatch(async (req, res) => {
-    const page = clamp(req.query.page, 1, 1, 100000); const limit = clamp(req.query.limit, 50, 1, 200);
+    const page = clampInt(req.query.page, 1, 1, 100000);
+    const limit = clampInt(req.query.limit, 50, 1, 200);
 
     const search = String(req.query.search || '').trim().slice(0, 60);
     const featured = req.query.featured === 'true';
@@ -1056,8 +1093,17 @@ export const getTagBySlug = tryCatch(async (req, res) => {
 export const getTagNews = tryCatch(async (req, res) => {
     const { tag } = await resolveSlug(req.params.slug);
     if (!tag) throw new ErrorHandler(404, 'Tag not found');
-    const page = clamp(req.query.page, 1, 1, 100000); const limit = clamp(req.query.limit, 12, 1, 50);
-    const rows = await News.find({ ...PUBLIC_NEWS, tags: tag._id }).sort({ post_time: -1, _id: -1 }).skip((page - 1) * limit).limit(limit + 1).select(CARD).lean();
+    const page = clampInt(req.query.page, 1, 1, 100000);
+    const limit = clampInt(req.query.limit, 12, 1, 50);
+
+    const rows = await News.find({ ...PUBLIC_Q, tags: tag._id })
+        .sort({ post_time: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit + 1)
+        .select(NEWS_LIST_FIELDS)
+        .lean();
+
     setPublicCache(res, 60);
+
     res.status(200).json({ success: true, tag: publicTag(tag), news: rows.slice(0, limit), hasMore: rows.length > limit, page, limit });
 });

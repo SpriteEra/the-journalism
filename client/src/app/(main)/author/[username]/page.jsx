@@ -146,7 +146,7 @@ export default async function AuthorPage({ params, searchParams }) {
                       className="inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1 text-sm hover:border-primary hover:text-primary"
                     >
                       <SocialIcon name={k} className="size-4" />
-                      {SOCIAL[k] || k}
+                      {/* {SOCIAL[k] || k} */}
                     </a>
                   </li>
                 ))}
