@@ -112,7 +112,7 @@ export default function UnderConstruction({
                             width={300}
                             height={72}
                             priority
-                            className="h-9 object-contain sm:h-[72px] w-full"
+                            className="h-13 object-contain sm:h-20 w-full"
                         />
 
                     </div>

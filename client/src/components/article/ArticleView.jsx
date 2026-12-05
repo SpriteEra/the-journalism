@@ -66,7 +66,7 @@ export default async function ArticleView({ data }) {
   if (readAlsoNode && midIndex >= 0) afterBlocks.push({ index: midIndex, node: readAlsoNode });
 
   return (
-    <div className="page-container mt-8 grid max-w-6xl grid-cols-1 gap-4 lg:mt-14 lg:grid-cols-8">
+    <div className="page-container mt-4 sm:mt-8 grid max-w-6xl grid-cols-1 gap-4 lg:mt-14 lg:grid-cols-8">
       <JsonLd data={jsonLdList(seo.jsonLd)} />
       <ReadBeacon id={article.news_id} />
 

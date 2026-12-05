@@ -52,7 +52,7 @@ const LINKS_SECONDARY = [
 ];
 
 const FooterLinks = ({ links }) => (
-    <ul className="grid grid-cols-2 gap-x-4 gap-y-3 text-center sm:flex sm:flex-wrap sm:justify-center sm:gap-x-0 sm:gap-y-2">
+    <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-center sm:flex sm:flex-wrap sm:justify-center sm:gap-x-0 sm:gap-y-2">
         {links.map((l, i) => (
             <li key={l.href} className="flex items-center justify-center">
                 {i > 0 && <span aria-hidden className="mx-4 hidden h-3.5 w-px bg-white/25 sm:block" />}
@@ -72,7 +72,7 @@ export default function Footer() {
 
     return (
         <footer className="mt-12 bg-black text-white">
-            <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:py-10">
+            <div className="mx-auto max-w-6xl px-4 max-sm:pb-4 py-8 sm:px-6 lg:py-10">
                 {/* brand + socials */}
                 <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-between">
                     <Link href="/" className="flex items-center gap-3 sm:gap-4" aria-label={`${SITE_NAME} home`}>
@@ -81,13 +81,13 @@ export default function Footer() {
                             alt=""
                             width={300}
                             height={48}
-                            className="h-14 w-fit object-contain sm:h-16"
+                            className="h-15 w-fit object-contain sm:h-16"
                         />
                     </Link>
 
                     <div className="flex flex-col items-center gap-3 sm:items-end">
                         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/70">Connect With Us</p>
-                        <ul className="flex items-center gap-3">
+                        <ul className="flex items-center gap-2 sm:gap-3">
                             {SOCIALS.map((s) => (
                                 <li key={s.name}>
                                     <a
@@ -108,7 +108,7 @@ export default function Footer() {
                 </div>
 
                 {/* links */}
-                <nav aria-label="Footer" className="mt-6 space-y-4 border-t border-white/15 pt-4">
+                <nav aria-label="Footer" className="mt-6 space-y-1 sm:space-y-4 border-t border-white/15 pt-4">
                     <FooterLinks links={LINKS_PRIMARY} />
                     <FooterLinks links={LINKS_SECONDARY} />
                 </nav>

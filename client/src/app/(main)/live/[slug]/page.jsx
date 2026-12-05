@@ -76,7 +76,7 @@ export default async function LivePage({ params }) {
     publisher: { "@type": "NewsMediaOrganization", name: siteName(), logo: { "@type": "ImageObject", url: abs("/logo.png") } },
   };
   return (
-    <div className="page-container mt-8 grid max-w-6xl grid-cols-1 gap-4 lg:mt-14 lg:grid-cols-8">
+    <div className="page-container mt-4 sm:mt-8 grid max-w-6xl grid-cols-1 gap-4 lg:mt-14 lg:grid-cols-8">
       <JsonLd data={hasLd ? serverLd : fallbackLd} />
 
       <section className="lg:col-span-6">

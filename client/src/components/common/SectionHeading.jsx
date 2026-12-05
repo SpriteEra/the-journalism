@@ -14,7 +14,7 @@ const SectionHeading = ({
 
     const content = (
         <>
-            <span className="h-0.5 w-8.75 bg-primary" aria-hidden />
+            <span className="h-0.5 w-6 sm:w-8.75 bg-primary" aria-hidden />
             {headingTitle}
         </>
     )

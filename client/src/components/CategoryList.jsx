@@ -9,7 +9,7 @@ import { categoryPath, jsonLdList } from '@/lib/adapters'
 
 const CategoryList = ({ jsonLd, title, items, basePath, page, hasMore }) => {
     return (
-        <main className='page-container grid grid-cols-1 lg:grid-cols-7 gap-4 mt-8 lg:mt-14'>
+        <main className='page-container grid grid-cols-1 lg:grid-cols-7 gap-4 mt-4 sm:mt-8 lg:mt-14'>
             <JsonLd data={jsonLdList(jsonLd)} />
             <section className=' lg:col-span-5'>
                 <SectionHeading
