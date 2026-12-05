@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -29,6 +29,7 @@ import {
   UserCheck,
   Video,
   XCircle,
+  GitCommitVertical,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -40,10 +41,11 @@ import { newsSitePath } from "../../components/news/NewsCard";
 import useNewsActions from "../../hooks/useNewsActions";
 import usePermission from "../../hooks/usePermission";
 import { fmtPublishAt, statusOf, timeLeft } from "../../lib/newsStatus";
-import { Badge } from "../../components/ui";
+import { Badge, Modal } from "../../components/ui";
 import NewsContent from "../../utils/BlogContent";
 import EditorContent from "../../components/news/EditorContent";
 import cn from "../../lib/cn";
+import UpdateStackPanel from "../../components/UpdateStack";
 
 const nm = (x, ...keys) => (x && typeof x === "object" ? keys.map((k) => x[k]).find(Boolean) : x); // populated doc or plain value -> label
 const idOf = (x) => String(x?._id ?? x ?? "");
@@ -63,7 +65,7 @@ const showVal = (v) => {
 /* ---------- small presentational helpers ---------- */
 
 /** one card in the sidebar: tinted header strip + body */
-const SideCard = ({ title, icon: Icon, className = "", children }) => (
+const SideCard = ({ title, icon: Icon, action, className = "", children }) => (
   <section className={`min-w-0 overflow-hidden rounded-2xl border border-line bg-surface shadow-sm ${className}`}>
     <header className="flex items-center gap-2.5 border-b border-line bg-surface-2 px-4 py-3 sm:px-5">
       {Icon && (
@@ -72,6 +74,7 @@ const SideCard = ({ title, icon: Icon, className = "", children }) => (
         </span>
       )}
       <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">{title}</h3>
+      {action}
     </header>
     <div className="p-4 sm:p-5">{children}</div>
   </section>
@@ -204,16 +207,32 @@ const Skeleton = () => (
 
 const NewsDetails = () => {
   const [article, setArticle] = useState(null);
+  const asideRef = useRef(null);
+  const [stickyTop, setStickyTop] = useState(72);
   let { news_id } = useParams();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const { user } = usePermission();
   const { menuFor } = useNewsActions({ onDone: () => load() });
-
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [stackId, setStackId] = useState(null);
   const load = () => httpClient
     .get(`${new URLSearchParams(window.location.search).get("type") === "guest-news" ? "/get-guest-news" : "/get-single-news"}?news_id=${news_id}`)
     .then(({ data: { news } }) => { setArticle(news); setLoading(false); })
     .catch((err) => { setArticle(null); setLoading(false); console.log(err); });
+
+  useEffect(() => {
+    const el = asideRef.current;
+    if (!el) return;
+    const HEADER = 72; // same as lg:top-18
+    const GAP = 16;
+    const update = () => setStickyTop(Math.min(HEADER, window.innerHeight - el.offsetHeight - GAP));
+    update();
+    const ro = new ResizeObserver(update); // the sidebar grows when the status history loads
+    ro.observe(el);
+    window.addEventListener("resize", update);
+    return () => { ro.disconnect(); window.removeEventListener("resize", update); };
+  }, [loading, article]);
 
   useEffect(() => {
     if (!news_id) { setLoading(false); return; }
@@ -275,7 +294,7 @@ const NewsDetails = () => {
   const hasTagsOrKeywords = list(article?.tags).length > 0 || keywordsHi.length > 0 || keywordsEn.length > 0;
 
   return (
-    <div className="mx-auto w-full max-w-7xl min-h-screen pb-10">
+    <div className="mx-auto w-full max-w-7xl min-h-screen">
       {/* Loading */}
       {loading && <Skeleton />}
 
@@ -548,7 +567,11 @@ const NewsDetails = () => {
             </div>
 
             {/* ───────────── Sidebar ───────────── */}
-            <aside className="grid min-w-0 grid-cols-1 content-start gap-4 sm:grid-cols-2 sm:gap-5 lg:sticky lg:top-18 lg:max-h-[calc(100vh-2rem)] lg:grid-cols-1 lg:gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-1 lg:pr-1.5 lg:[scrollbar-width:thin]">
+            <aside
+              ref={asideRef}
+              style={{ top: stickyTop }}
+              className="grid min-w-0 grid-cols-1 content-start gap-4 sm:grid-cols-2 sm:gap-5 lg:sticky lg:grid-cols-1 lg:gap-4"
+            >
               {/* Story link */}
               <SideCard title="Story link" icon={Link2} className="sm:col-span-2 lg:col-span-1">
                 {pagePath ? (
@@ -598,7 +621,35 @@ const NewsDetails = () => {
               )}
 
               {/* Publication info */}
-              <SideCard title="Publication details" icon={Calendar} className="sm:col-span-2 lg:col-span-1">
+              <SideCard
+                title="Publication details"
+                icon={Calendar}
+                className="sm:col-span-2 lg:col-span-1"
+                action={
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {article.news_id && (
+                      <button
+                        type="button"
+                        onClick={() => setHistoryOpen(true)}
+                        title="Status history"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-2 active:scale-95"
+                      >
+                        <GitCommitVertical size={13} />Status
+                      </button>
+                    )}
+                    {article.update_stack && (
+                      <button
+                        type="button"
+                        onClick={() => setStackId(article.update_stack)}
+                        title="Edit history"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-2 active:scale-95"
+                      >
+                        <HistoryIcon size={13} />History
+                      </button>
+                    )}
+                  </div>
+                }
+              >
                 <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-1">
                   <div>
                     <GroupLabel>Dates</GroupLabel>
@@ -640,14 +691,14 @@ const NewsDetails = () => {
                 <ul className="space-y-3">
                   <Flag label="Featured at the top" on={Boolean(featured)} detail={featured ? `${featured.until ? `Until ${formatDate(featured.until)}` : ""}${featured.setBy?.username ? `${featured.until ? " · " : ""}set by @${featured.setBy.username}` : ""}` : ""} />
                   <Flag label="Push notification" on={Boolean(article.sendNotification)} detail={article.sendNotification ? "Sent to readers when the story goes live" : ""} />
-                  <Flag label="Literature" on={Boolean(article.is_literature)} />
+                  {/* <Flag label="Literature" on={Boolean(article.is_literature)} /> */}
                   <Flag label="Video story" on={Boolean(article.isVideo)} />
-                  {"breaking_news" in article && <Flag label="Breaking news" on={Boolean(article.breaking_news)} />}
+                  {/* {"breaking_news" in article && <Flag label="Breaking news" on={Boolean(article.breaking_news)} />} */}
                 </ul>
-                <dl className="mt-4 divide-y divide-line border-t border-line pt-3">
+                {/* <dl className="mt-4 divide-y divide-line border-t border-line pt-3">
                   <KV label="Page layout" icon={Layout}>{layout.charAt(0).toUpperCase() + layout.slice(1)}</KV>
                   {article.imageRef && <KV label="Image caption">{article.imageRef}</KV>}
-                </dl>
+                </dl> */}
               </SideCard>
 
               {/* Location, places and categories */}
@@ -724,14 +775,14 @@ const NewsDetails = () => {
                     </div>
                   </div>
 
-                  {seoOther.length > 0 && (
+                  {/* {seoOther.length > 0 && (
                     <div>
                       <GroupLabel>Other settings</GroupLabel>
                       <dl className="divide-y divide-line">
                         {seoOther.map(([k, v]) => <KV key={k} label={prettyKey(k)}>{showVal(v)}</KV>)}
                       </dl>
                     </div>
-                  )}
+                  )} */}
                 </div>
               </details>
 
@@ -748,6 +799,17 @@ const NewsDetails = () => {
                 </SideCard>
               )}
             </aside>
+            <Modal
+              open={historyOpen}
+              onClose={() => setHistoryOpen(false)}
+              title="Status history"
+              description={article?.title}
+              icon={HistoryIcon}
+              size="md"
+            >
+              {historyOpen && <StatusHistory newsId={article.news_id} />}
+            </Modal>
+            <UpdateStackPanel isOpen={Boolean(stackId)} onClose={() => setStackId(null)} stack_id={stackId} />
           </div>
         </>
       )}

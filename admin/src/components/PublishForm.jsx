@@ -273,7 +273,7 @@ const PublishForm = () => {
   const verb = isReviewer ? "Approve & publish" : needsReview ? "Submit for approval" : submitIntent === "publish" ? "Publish" : isArchived ? "Save changes" : "Update";
 
   const canSchedule = can("news.schedule");
-  const showSchedule = canSchedule && Boolean(user?.trusted || isSuper) && type !== "guest-news" && (isNewStory || isDraftStory || isScheduledStory);
+  const showSchedule = canSchedule && Boolean(can("news.publish") || isSuper) && type !== "guest-news" && (isNewStory || isDraftStory || isScheduledStory);
   const scheduleLabel = isScheduledStory ? "Reschedule" : t("Schedule");
   const showPublishNow = canPublish && (isScheduledStory || isArchived);                       // publish a scheduled story earlier, or an archived one again
   const showBackToDraft = canSchedule && isScheduledStory;

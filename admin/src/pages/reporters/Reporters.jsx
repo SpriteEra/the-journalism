@@ -181,7 +181,7 @@ export default function Reporters() {
       ),
     },
     { key: "role", header: "Role", hideOnMobile: true, cell: (u) => (u.accountType === "guest" ? <Badge tone="neutral">Guest</Badge> : <Badge tone={u.role === "admin" ? "accent" : "primary"} className="capitalize">{u.role}</Badge>) },
-    { key: "publishing", header: "Publishing", cell: (u) => (u.accountType === "guest" ? <span className="text-xs text-fg-subtle">—</span> : u.role === "admin" ? <span className="text-xs text-fg-subtle">Always</span> : can("user.trust") && u._id !== me?.id ? <Switch checked={u.trusted} onChange={() => trust.mutate(u)} label={undefined} className="w-fit" /> : <Badge tone={u.trusted ? "success" : "neutral"} size="sm">{u.trusted ? "Auto-publish" : "Needs review"}</Badge>) },
+    // { key: "publishing", header: "Publishing", cell: (u) => (u.accountType === "guest" ? <span className="text-xs text-fg-subtle">—</span> : u.role === "admin" ? <span className="text-xs text-fg-subtle">Always</span> : can("user.trust") && u._id !== me?.id ? <Switch checked={u.trusted} onChange={() => trust.mutate(u)} label={undefined} className="w-fit" /> : <Badge tone={u.trusted ? "success" : "neutral"} size="sm">{u.trusted ? "Auto-publish" : "Needs review"}</Badge>) },
     { key: "status", header: "Status", hideOnMobile: true, cell: (u) => (u.is_blocked ? <div><StatusBadge status="blocked" />{u.blockedUntil && <p className="mt-0.5 text-[11px] text-fg-subtle">until {fmtDate(u.blockedUntil)}</p>}</div> : <StatusBadge status="active" />) },
     { key: "joined", header: "Joined", hideOnMobile: true, cell: (u) => <span className="text-xs">{fmtDate(u.createdAt)}</span> },
     { key: "actions", header: "", align: "right", hideOnMobile: true, cell: (u) => rowMenu(u) },

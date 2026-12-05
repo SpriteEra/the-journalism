@@ -18,7 +18,7 @@ export const NAV = [
       { label: "Review queue", to: "/dashboard/review-news", icon: ShieldCheck, perm: ["news.approve", "yt.approve", "video.approve", "live.approve"], badge: "reviewCount" },
       { label: "Live news", to: "/dashboard/live", icon: Radio, perm: ["live.create", "live.manage.own", "live.manage.any", "live.approve"] },
       { label: "Drafts", to: "/dashboard/draft-news", icon: Save, perm: ["news.view.own", "news.view.all"] },
-      { label: "Scheduled", to: "/dashboard/schedule-news", icon: CalendarClock, perm: ["news.schedule"], trustedOnly: true },
+      { label: "Scheduled", to: "/dashboard/schedule-news", icon: CalendarClock, perm: ["news.schedule"] },
       { label: "Archived", to: "/dashboard/archived-news", icon: Archive, perm: ["news.publish", "news.edit_archived"] },
       // { label: "Breaking news", to: "/dashboard/breaking-news", icon: Rss, perm: ["breaking.manage"] },
     ],
@@ -70,12 +70,12 @@ export const NAV = [
 
 /** NAV filtered for a user: `allowed(perms[])` => boolean */
 /** NAV filtered for a user */
-export const visibleNav = ({ allowed, isSuper = false, trusted = false }) =>
+export const visibleNav = ({ allowed, isSuper = false }) =>
   NAV.map((section) => ({
     ...section,
     items: section.items.filter((i) => {
       if (i.perm && !allowed(i.perm)) return false;
-      if (i.trustedOnly && !(trusted || isSuper)) return false;
+      // if (i.trustedOnly && !(trusted || isSuper)) return false;
       return true;
     }),
   })).filter((s) => s.items.length);

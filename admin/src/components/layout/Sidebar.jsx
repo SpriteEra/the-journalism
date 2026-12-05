@@ -79,9 +79,9 @@ export default function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onClo
       visibleNav({
         allowed: (perms) => canAny(perms),
         isSuper: Boolean(user?.isSuper),
-        trusted: Boolean(user?.trusted),
+        // trusted: Boolean(user?.trusted),
       }),
-    [canAny, user?.isSuper, user?.trusted]
+    [canAny, user?.isSuper]
   );
   const showsReview = useMemo(() => sections.some((s) => s.items.some((i) => i.badge === "reviewCount")), [sections]);
   const { data: reviewCount = 0 } = useReviewCount(showsReview);

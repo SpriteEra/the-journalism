@@ -127,13 +127,13 @@ export default function ReporterProfile() {
 
       <ProfileHeader className="mb-4 sm:mb-5" name={name} src={u?.profile || rep.profile}
         badges={<>{u && (u.accountType === "guest" ? <Badge tone="neutral">Guest</Badge> : <Badge tone={u.role === "admin" ? "accent" : "primary"} className="capitalize">{u.role}</Badge>)}{u && (u.is_blocked ? <StatusBadge status="blocked" /> : <StatusBadge status="active" />)}
-          {u && u.accountType !== "guest" && <Badge
+          {/* {u && u.accountType !== "guest" && <Badge
             tone={u.trusted || u.role === "admin" ? "success" : "neutral"}
             size="sm"
           >
             {u.trusted || u.role === "admin" ? "Auto-publish" : "Needs review"}
           </Badge>
-          }
+          } */}
         </>}
         subtitle={u?.designation ? `${u.designation}${u.location ? ` · ${u.location}` : ""}` : u?.location}
         about={u?.about}
