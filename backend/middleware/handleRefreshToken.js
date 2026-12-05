@@ -24,6 +24,10 @@ export const handleRefreshToken = tryCatch(async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'Invalid refresh Token' })
         }
 
+        if (user.accountType === 'guest') {
+            return res.status(401).json({ success: false, message: 'This account is a guest and cannot sign in.' })
+        }
+
         if (user.isDeleted || (user.is_blocked && !(user.blockedUntil && user.blockedUntil <= new Date()))) {
             return res.status(401).json({ success: false, message: 'Account is blocked or removed' })
         }

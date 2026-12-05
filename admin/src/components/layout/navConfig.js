@@ -1,7 +1,7 @@
 import { ActivitySquare, LayoutList, Radio } from "lucide-react";
 import {
   BarChart3, CalendarCheck, CalendarClock, CalendarCog, CalendarDays, FileText, FolderTree, Images, KeyRound, LayoutGrid, Megaphone,
-  PlaySquare, Rss, Save, ScrollText, ShieldCheck, Sparkles, Tags, Trash2, Trophy, UserCog, Users, Video,
+  Archive, PlaySquare, Rss, Save, ScrollText, ShieldCheck, Sparkles, Tags, Trash2, Trophy, UserCog, Users, Video,
 } from "lucide-react";
 import { Activity } from "react";
 
@@ -19,6 +19,7 @@ export const NAV = [
       { label: "Live news", to: "/dashboard/live", icon: Radio, perm: ["live.create", "live.manage.own", "live.manage.any", "live.approve"] },
       { label: "Drafts", to: "/dashboard/draft-news", icon: Save, perm: ["news.view.own", "news.view.all"] },
       { label: "Scheduled", to: "/dashboard/schedule-news", icon: CalendarClock, perm: ["news.schedule"], trustedOnly: true },
+      { label: "Archived", to: "/dashboard/archived-news", icon: Archive, perm: ["news.publish", "news.edit_archived"] },
       // { label: "Breaking news", to: "/dashboard/breaking-news", icon: Rss, perm: ["breaking.manage"] },
     ],
   },

@@ -8,6 +8,7 @@ import ErrorHandler from "../utils/errorHandler.js";
 import { dropProfilePhoto, parseAuthorFields, storeProfilePhoto } from "../utils/authorProfile.js";
 import sendMail from "../utils/sendMail.js";
 import crypto from "crypto";
+import { GUEST_LOGIN_MESSAGE, isGuestAccount } from "../utils/guest.js";
 
 export const createUser = tryCatch(async (req, res, next) => {
     // Public sign-up hands out newsroom accounts, so it is OFF unless you opt in (admins use POST /admin/add-reporter).
@@ -58,6 +59,11 @@ export const login = tryCatch(async (req, res, next) => {
     }
     if (!user) {
         return res.status(400).json({ success: false, message: "Invalid credentials" })
+    }
+
+    // a guest never signs in: refused before the password is even compared, and worded like a wrong password
+    if (isGuestAccount(user)) {
+        return res.status(400).json({ success: false, message: GUEST_LOGIN_MESSAGE })
     }
 
     const isPassowrdMatch = await user.comparePassword(password);
@@ -197,7 +203,7 @@ export const forgotPassword = tryCatch(async (req, res, next) => {
 
     const user = await User.findOne({ email });
     console.log('[forgot] user found:', Boolean(user), '| isDeleted:', user?.isDeleted, '| is_blocked:', user?.is_blocked);
-    if (!user || user.isDeleted || user.is_blocked) {
+    if (!user || user.isDeleted || user.is_blocked || isGuestAccount(user)) {
         console.log('[forgot] stopped before sending: user missing, deleted or blocked');
         return res.status(200).json(genericResponse);
     }
@@ -239,7 +245,7 @@ export const resetPassword = tryCatch(async (req, res, next) => {
         resetPasswordToken: hashed,
         resetPasswordExpire: { $gt: Date.now() },
     });
-    if (!user) return next(new ErrorHandler(400, "Reset link is invalid or has expired"));
+    if (!user || isGuestAccount(user)) return next(new ErrorHandler(400, "Reset link is invalid or has expired"));
 
     user.password = password;               // hashed by the pre-save hook
     user.resetPasswordToken = undefined;

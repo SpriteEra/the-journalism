@@ -33,6 +33,7 @@ const liveNewsSchema = new Schema({
     updates: { type: [liveUpdateSchema], default: [] },
 
     author: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    credit: { type: Schema.Types.ObjectId, ref: 'User', default: null },   // optional byline shown on the website instead of `author`
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     seo: { type: seoSchema, default: () => ({}) },
     activity: {
@@ -65,6 +66,7 @@ liveNewsSchema.index(
 liveNewsSchema.index({ isDeleted: 1, status: 1, startTime: -1 });
 liveNewsSchema.index({ isDeleted: 1, status: 1, post_time: -1 });
 liveNewsSchema.index({ author: 1, createdAt: -1 });
+liveNewsSchema.index({ credit: 1, createdAt: -1 }, { sparse: true });
 liveNewsSchema.index({ isDeleted: 1, need_approval: 1, createdAt: -1 })
 liveNewsSchema.index({ imageMedia: 1 }, { sparse: true });
 export default mongoose.model('LiveNews', liveNewsSchema);

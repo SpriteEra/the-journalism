@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import cron from 'node-cron';
 import News, { newsSchema } from '../model/news.models.js';
-import ScheduleNews, { newsSchema as ScheduleNewsSchema } from '../model/scheduleNews.model.js';
 import dotenv from 'dotenv';
 import EventNews, { eventNewsSchema } from '../model/event.news.model.js';
 import YtNews, { ytNewsSchema } from '../model/yt-news.models.js';
@@ -20,13 +19,11 @@ destConnection.on('error', (err) => {
 // Define schemas for destination only
 const DestNews = destConnection.model('News', newsSchema);
 const DestEventNews = destConnection.model('EventNews', eventNewsSchema);
-const DestScheduleNews = destConnection.model('ScheduleNews', ScheduleNewsSchema);
 const DestYtNews = destConnection.model('YtNews', ytNewsSchema);
 
 const sourceSchemas = [
   { source: News, destination: DestNews },
   { source: EventNews, destination: DestEventNews },
-  { source: ScheduleNews, destination: DestScheduleNews },
   { source: YtNews, destination: DestYtNews },
 ];
 

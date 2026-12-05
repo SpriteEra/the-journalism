@@ -24,6 +24,12 @@ import { keywordClauses } from "../utils/newsKeywords.js";
 
 /** SEO title first, normal title as fallback */
 const pickTitle = (d) => String(d?.seo?.metaTitle || '').trim() || d?.title || '';
+const bylineOf = (n) => n?.credit || n?.author || null;
+const withByline = (d) => {
+    if (!d) return d;
+    const { credit, ...rest } = d;
+    return { ...rest, author: credit || d.author || null };
+};
 
 /** same object, but `title` is the display title and the `seo` block is removed from the response */
 const withTitle = (d) => {
@@ -58,10 +64,10 @@ const videoPageSeo = (v) => {
     );
     return { meta, jsonLd };
 };
-const FEATURED_SELECT_WITH_DESCRIPTION = 'news_id slug primaryRoute.kind primaryRoute.ref primaryRoute.slug primaryRoute.name title seo.metaTitle description banner post_time featured isVideo author -_id ';
+const FEATURED_SELECT_WITH_DESCRIPTION = 'news_id slug primaryRoute.kind primaryRoute.ref primaryRoute.slug primaryRoute.name title seo.metaTitle description banner post_time featured isVideo author credit -_id ';
+const NEWS_LIST_FIELDS = 'news_id slug primaryRoute.slug title seo.metaTitle description banner location post_time isVideo tags -_id author credit';
+const CARD_FIELDS = 'news_id slug primaryRoute.slug title seo.metaTitle description location post_time banner isVideo -_id author credit';
 
-const NEWS_LIST_FIELDS = 'news_id slug primaryRoute.slug title seo.metaTitle description banner location post_time isVideo tags -_id author';
-const CARD_FIELDS = 'news_id slug primaryRoute.slug title seo.metaTitle description location post_time banner isVideo -_id author';
 const LIST = 'slug title seo.metaTitle kind sourceType thumbnail videoLinkId videoUrl hlsUrl duration publishedAt tags -_id';
 
 const ytThumb = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
@@ -86,7 +92,7 @@ const toCard = (n) => ({
     isVideo: Boolean(n.isVideo),
     location: n.location || '',
     publishedAt: n.post_time,
-    author: n.author,
+    author: bylineOf(n),
 });
 
 const toLiveCard = (n) => ({
@@ -109,6 +115,7 @@ const latestFor = async (filter, limit) =>
         .limit(limit)
         .select(CARD_FIELDS)
         .populate('author', 'fullName')
+        .populate('credit', 'fullName')
         .lean());
 
 const listNews = async (filter, req) => {
@@ -121,6 +128,7 @@ const listNews = async (filter, req) => {
         .select(NEWS_LIST_FIELDS)
         .populate({ path: 'tags', select: 'title slug -_id' })
         .populate('author', 'fullName')
+        .populate('credit', 'fullName')
         .lean();
 
     return { news: rows.slice(0, limit).map(toCard), hasMore: rows.length > limit, page, limit };
@@ -194,6 +202,7 @@ export const getFeaturedPublic = tryCatch(async (req, res) => {
             .sort({ 'featured.startedAt': -1 })
             .select(FEATURED_SELECT_WITH_DESCRIPTION)
             .populate('author', 'fullName designation')
+            .populate('credit', 'fullName designation')
             .lean();
 
 
@@ -204,9 +213,10 @@ export const getFeaturedPublic = tryCatch(async (req, res) => {
                 .sort({ post_time: -1, _id: -1 })
                 .select(FEATURED_SELECT_WITH_DESCRIPTION)
                 .populate('author', 'fullName designation')
+                .populate('credit', 'fullName designation')
                 .lean();
         }
-        if (doc) { await attachPrimaryName(doc); doc = withTitle(doc); }
+        if (doc) { await attachPrimaryName(doc); doc = withByline(withTitle(doc)); }
 
         return { news: doc || null, isFallback, until: isFallback ? null : doc.featured.until };
     });
@@ -394,7 +404,7 @@ export const getHomeSectionsPublic = tryCatch(async (req, res) => {
             const target = await resolveFilter(s);
             if (!target) return null;
             const news = await News.find({ ...PUBLIC_Q, ...target.filter })
-                .sort({ post_time: -1, _id: -1 }).limit(s.limit).select(NEWS_FIELDS).lean();
+                .sort({ post_time: -1, _id: -1 }).limit(s.limit).select(NEWS_LIST_FIELDS).lean();
             return { _id: s._id, kind: s.kind, title: s.title || target.name, slug: target.slug, order: s.order, news };
         }));
         return built.filter(Boolean);
@@ -416,9 +426,10 @@ export const getSingleNews = tryCatch(async (req, res, next) => {
     const key = String(req.params.news_id || '').slice(0, 200);
 
     const news = await News.findOne({ $or: [{ slug: key }, { news_id: key }] })
-        .select('news_id slug primaryRoute title description content tags banner location post_time contentUpdatedAt createdAt updatedAt imageRef isVideo isPublished isDeleted draft video ref_reporter seo relatedNews category subCategory state district author -_id')
+        .select('news_id slug primaryRoute title description content tags banner location post_time contentUpdatedAt createdAt updatedAt imageRef isVideo isPublished isDeleted draft video ref_reporter seo relatedNews category subCategory state district author credit -_id')
         .populate(TAXONOMY_POPULATE)
         .populate('author', 'fullName about designation profile profileUrl username')
+        .populate('credit', 'fullName about designation profile profileUrl username')
         .populate(
             {
                 path: 'relatedNews', match: { ...PUBLIC_Q },
@@ -430,10 +441,12 @@ export const getSingleNews = tryCatch(async (req, res, next) => {
     if (news.draft || news.isDeleted || !news.isPublished) return res.status(404).json({ message: "News not available" });
 
     const convertToIST = (date) => new Date(new Date(date).getTime() + (5.5 * 60 * 60 * 1000));
-    const { seo: seoData = {}, relatedNews: relatedDocs = [], ...newsRest } = news;
+    const { seo: seoData = {}, relatedNews: relatedDocs = [], credit, ...newsRest } = news;
+
     const tagTitles = (news.tags || []).map((t) => t.title);      // populated tags -> plain titles for meta keywords / JSON-LD
     const article = {
         ...newsRest,
+        author: credit || news.author || null,
         news_post_time: convertToIST(news.post_time),
         news_update_time: convertToIST(news.contentUpdatedAt || news.createdAt),
         related: (relatedDocs || []).filter(Boolean).map((r) => ({ news_id: r.news_id, title: pickTitle(r), banner: r.banner, path: newsPath(r) })),     // internal links, with the canonical path
@@ -531,7 +544,8 @@ export const getLiveNewsBySlug = tryCatch(async (req, res) => {
             status: { $in: PUBLIC_STATUS }
         })
         .populate('author', 'fullName about designation profile username')
-        .select(`${MAIN_FIELDS} seo`).lean();
+        .populate('credit', 'fullName about designation profile username')
+        .select(`${MAIN_FIELDS} credit seo`).lean();
 
     if (!live)
         throw new ErrorHandler(404, 'Live news not found');
@@ -544,9 +558,9 @@ export const getLiveNewsBySlug = tryCatch(async (req, res) => {
         publishedTime: live.post_time, modifiedTime: live.contentUpdatedAt, tags: live.tags,
     });
 
-    const { seo: _seo, ...rest } = live;
+    const { seo: _seo, credit, ...rest } = live;
     setPublicCache(res, live.status === 'live' ? 5 : 120);
-    res.status(200).json({ success: true, live: { ...rest, isLive: live.status === 'live' }, seo: { meta } });
+    res.status(200).json({ success: true, live: { ...rest, author: credit || live.author, isLive: live.status === 'live' }, seo: { meta } });
 });
 
 export const getLiveNewsNext = tryCatch(async (req, res) => {
@@ -676,8 +690,8 @@ export const getLatestShortVideos = tryCatch(async (req, res) => {
     const [yt, vids] = await Promise.all([
         YtNews.find(PUBLIC_Q)
             .sort({ createdAt: -1 })
-            .limit(limit),
-        select('news_id title seo.metaTitle videoLinkId thumbnail duration createdAt publishedAt -_id')
+            .limit(limit)
+            .select('news_id title seo.metaTitle videoLinkId thumbnail duration createdAt publishedAt -_id')
             .lean(),
 
         ShortVideo.find(PUBLIC_Q)
@@ -793,7 +807,7 @@ export const getShortVideos = tryCatch(async (req, res) => {
 });
 
 
-
+const bylineQ = (id) => ({ $or: [{ credit: id }, { author: id, credit: null }] });
 // author
 export const getAuthorPublic = tryCatch(async (req, res) => {
     const username = String(req.params.username || '').trim().toLowerCase();
@@ -814,7 +828,8 @@ export const getAuthorPublic = tryCatch(async (req, res) => {
 
         if (!u || !u.about)
             return null;
-        const published = await News.countDocuments({ author: u._id, ...PUBLIC_Q });
+        const published = await News.countDocuments({ ...PUBLIC_Q, $and: [bylineQ(u._id)] });
+
 
         const name = u.fullName || u.username;
 
@@ -836,6 +851,7 @@ export const getAuthorPublic = tryCatch(async (req, res) => {
     setPublicCache(res, 120);
     return res.status(200).json({ success: true, ...data });
 });
+
 
 export const getAuthorNews = tryCatch(async (req, res) => {
     const username = String(req.params.username || '').trim().toLowerCase();
@@ -859,7 +875,7 @@ export const getAuthorNews = tryCatch(async (req, res) => {
     });
     if (!author) throw new ErrorHandler(404, 'Author not found');
 
-    const rows = await News.find({ ...PUBLIC_Q, author: author.id })
+    const rows = await News.find({ ...PUBLIC_Q, $and: [bylineQ(author.id)] })
         .sort({ post_time: -1, _id: -1 }).skip((page - 1) * limit).limit(limit + 1) // one extra row tells us if there is a next page
         .select('news_id slug primaryRoute.slug title seo.metaTitle description banner location post_time isVideo tags -_id')
 
@@ -933,7 +949,13 @@ export const searchNews = tryCatch(async (req, res) => {
     const wantExtras = Boolean(search) && page === 1;
 
     const [rows, total, liveRows, tagRows] = await Promise.all([
-        News.find(query).sort({ post_time: -1 }).skip((page - 1) * limit).limit(limit).select(CARD_FIELDS).lean(),
+        News.find(query)
+            .sort({ post_time: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .select(CARD_FIELDS)
+            .populate('author', 'fullName')
+            .populate('credit', 'fullName').lean(),
         News.countDocuments(query),
         wantExtras
             ? LiveNews.find({

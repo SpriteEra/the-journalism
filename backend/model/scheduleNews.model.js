@@ -30,6 +30,7 @@ export const newsSchema = new mongoose.Schema({
     relatedIds: { type: [String], default: [] },   // news_ids, resolved when the story goes live
 
     author: { type: Schema.Types.ObjectId, required: true, ref: 'User' },
+    credit: { type: Schema.Types.ObjectId, ref: 'User', default: null },   // optional byline, copied to the News when it is published
     sendNotification: { type: Boolean, default: false },
     imageRef: { type: String, default: '' },
 

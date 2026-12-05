@@ -54,10 +54,10 @@ export default async function ArticleView({ data }) {
   // "यह भी पढ़ें" goes in the middle of the story body (after the paragraph nearest the centre)
   const midIndex = middleBlockIndex(article.content);
   const readAlsoNode = readAlso.length > 0 ? (
-    <section className="my-5 bg-[#BFF2EC] p-2" aria-label="यह भी पढ़ें">
+    <section className="my-5 bg-[#BFF2EC] rounded-md p-2" aria-label="यह भी पढ़ें">
       <SectionHeading className="text-black!" noLink headingTitle="यह भी पढ़ें" />
-      <HorizontalScroller className="mt-1" label="यह भी पढ़ें">
-        {readAlso.map((it, i) => <NewsCard className="text-black bg-white p-1" key={`${it.id}-${i}`} item={it} priority={i < 3} />)}
+      <HorizontalScroller className="mt-1 px-2" label="यह भी पढ़ें">
+        {readAlso.map((it, i) => <NewsCard className="text-black bg-white p-1 h-full" key={`${it.id}-${i}`} item={it} priority={i < 3} />)}
       </HorizontalScroller>
     </section>
   ) : null;

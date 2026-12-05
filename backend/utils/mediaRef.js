@@ -1,6 +1,5 @@
 import Media from '../model/media.model.js';
 import News from '../model/news.models.js';
-import ScheduleNews from '../model/scheduleNews.model.js';
 import LiveNews from '../model/live.news.model.js';
 import ErrorHandler from './errorHandler.js';
 
@@ -42,19 +41,17 @@ export const readMediaInput = async (body = {}, idKey, urlKey, { keep } = {}) =>
 
 /** How many stories use this library image. */
 export const mediaUsage = async (id) => {
-    const [news, scheduled, live] = await Promise.all([
+    const [news, live] = await Promise.all([
         News.countDocuments({ bannerMedia: id }),
-        ScheduleNews.countDocuments({ bannerMedia: id }),
         LiveNews.countDocuments({ $or: [{ imageMedia: id }, { 'updates.imageMedia': id }] }),
     ]);
-    return { news, scheduled, live, total: news + scheduled + live };
+    return { news, scheduled: 0, live, total: news + live };      // scheduled stories are News now (counted in `news`)
 };
 
 /** The library image got a new file/url -> every story that references it shows the new one. */
 export const syncMediaUsers = async (media) => {
     await Promise.all([
         News.updateMany({ bannerMedia: media._id }, { $set: { banner: media.url } }),
-        ScheduleNews.updateMany({ bannerMedia: media._id }, { $set: { banner: media.url } }),
         LiveNews.updateMany({ imageMedia: media._id }, { $set: { image: media.url } }),
         // timeline entries inside live blogs
         LiveNews.updateMany({ 'updates.imageMedia': media._id }, { $set: { 'updates.$[e].image': media.url } }, { arrayFilters: [{ 'e.imageMedia': media._id }] }),

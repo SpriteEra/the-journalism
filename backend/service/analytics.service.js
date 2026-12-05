@@ -1,6 +1,5 @@
 import News from '../model/news.models.js';
 import User from '../model/user.model.js';
-import ScheduleNews from '../model/scheduleNews.model.js';
 import GalleryNews from '../model/galleryNews.model.js';
 import EventNews from '../model/event.news.model.js';
 import YtNews from '../model/yt-news.models.js';
@@ -85,7 +84,7 @@ export const overview = async ({ start, end, prevStart, prevEnd }) => {
         News.aggregate([{ $match: { isDeleted: false, need_approval: true, draft: false } }, { $group: { _id: null, n: { $sum: 1 }, oldest: { $min: '$createdAt' } } }]),
         News.countDocuments({ isDeleted: false, draft: true }),
         News.countDocuments({ isDeleted: true, updatedAt: { $gte: start, $lte: end } }),
-        ScheduleNews.countDocuments({ isPublished: false }),
+        News.countDocuments({ isDeleted: false, status: 'SCHEDULED' }),
         User.aggregate([{ $match: { isDeleted: { $ne: true } } }, { $group: { _id: '$role', n: { $sum: 1 }, blocked: { $sum: { $cond: ['$is_blocked', 1, 0] } } } }]),
         News.aggregate([{ $group: { _id: null, n: { $sum: '$activity.total_today_count' } } }]),
         sumMedia(GalleryNews, { isDeleted: false, isPublished: true, post_time: { $gte: start, $lte: end } }),

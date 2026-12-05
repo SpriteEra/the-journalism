@@ -33,6 +33,7 @@ export default function ReporterForm() {
   const { can } = usePermission();
   const { data: roles = [] } = useRoles();
   const detail = useUserDetail(id);
+  const isGuest = editing && detail.data?.user?.accountType === "guest";   // a guest only has: name, photo, about, designation
   const [f, setF] = useState(EMPTY);
   const [photo, setPhoto] = useState({ blob: null, url: "" });
   const [cropSrc, setCropSrc] = useState("");
@@ -57,9 +58,9 @@ export default function ReporterForm() {
 
   const validate = () => {
     const e = {};
-    if (!photo.url) e.photo = "A profile photo is required";
+    if (!isGuest && !photo.url) e.photo = "A profile photo is required";
     if (f.fullName.trim().length < 2) e.fullName = "Enter the full name";
-    if (f.about.trim().length < ABOUT_MIN) e.about = `Write at least ${ABOUT_MIN} characters about the person`;
+    if (f.about.trim().length < (isGuest && !f.about.trim() ? 0 : ABOUT_MIN)) e.about = `Write at least ${ABOUT_MIN} characters about the person`;
     if (!editing) {
       if (f.username.trim().length < 3) e.username = "At least 3 characters";
       if (!/^\S+@\S+\.\S+$/.test(f.email)) e.email = "Enter a valid email";
@@ -74,11 +75,17 @@ export default function ReporterForm() {
     ev.preventDefault();
     if (!validate()) return;
     const fd = new FormData();
+    if (isGuest) {
+      fd.append("userId", id); fd.append("fullName", f.fullName); fd.append("designation", f.designation ?? "");
+      if (f.about.trim()) fd.append("about", f.about);
+      if (photo.blob) fd.append("profile", photo.blob, "profile.jpg");
+    } else {
     ["fullName", "about", "designation", "location", "phone"].forEach((k) => fd.append(k, f[k] ?? ""));
     fd.append("social", JSON.stringify(f.social || {}));
     if (photo.blob) fd.append("profile", photo.blob, "profile.jpg");
     if (editing) { fd.append("userId", id); fd.append("email", f.email); if (can("user.assign.role") && f.role) fd.append("role", f.role); }
     else { ["username", "email", "password"].forEach((k) => fd.append(k, f[k].trim())); if (can("user.assign.role")) fd.append("role", f.role); }
+    }
     setBusy(true);
     const t = toast.loading(editing ? "Saving…" : "Creating…");
     try {
@@ -123,17 +130,17 @@ export default function ReporterForm() {
                 </div>
               </div>
               <Field label="Full name" required error={errors.fullName} {...bad("fullName")}><Input value={f.fullName} onChange={set("fullName")} maxLength={60} className="hindi-font" placeholder="e.g. Ravi Kumar / रवि कुमार" /></Field>
-              <Field label="About" required error={errors.about} hint={`${aboutLen}/${ABOUT_MAX}`} {...bad("about")}>
+              <Field label="About" required={!isGuest} error={errors.about} hint={`${aboutLen}/${ABOUT_MAX}`} {...bad("about")}>
                 <Textarea rows={5} value={f.about} maxLength={ABOUT_MAX} onChange={set("about")} className="hindi-font" placeholder="Beat, experience and areas covered -written for readers and search engines." />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Designation" hint="Optional"><Input value={f.designation} onChange={set("designation")} maxLength={80} icon={Briefcase} placeholder="e.g. Bureau Chief" className="hindi-font" /></Field>
-                <Field label="Location" hint="Optional"><Input value={f.location} onChange={set("location")} maxLength={80} icon={MapPin} placeholder="e.g. Sonbhadra, UP" className="hindi-font" /></Field>
+                {!isGuest && <Field label="Location" hint="Optional"><Input value={f.location} onChange={set("location")} maxLength={80} icon={MapPin} placeholder="e.g. Sonbhadra, UP" className="hindi-font" /></Field>}
               </div>
             </div>
           </Card>
 
-          <Card padded={false}>
+          {!isGuest && <Card padded={false}>
             <CardHeader icon={KeyRound} title="Account" description={editing ? "Sign-in details" : "How this person signs in"} />
             <div className="space-y-4 p-3 sm:p-5">
               <div className="grid gap-4 sm:grid-cols-2">
@@ -159,9 +166,9 @@ export default function ReporterForm() {
                 <Field label="Role" hint="Decides what they can do. Extra permissions can be given later from their profile."><Select value={f.role} onChange={set("role")} options={roles.filter((r) => r.active !== false).map((r) => ({ value: r.name, label: r.name }))} /></Field>
               )}
             </div>
-          </Card>
+          </Card>}
 
-          <Card padded={false}>
+          {!isGuest && <Card padded={false}>
             <CardHeader icon={Globe} title="More details" description="All optional" />
             <div className="space-y-4 p-3 sm:p-5">
               <Field label="Phone"><Input value={f.phone} onChange={set("phone")} icon={Phone} inputMode="tel" placeholder="+91 …" /></Field>
@@ -169,7 +176,7 @@ export default function ReporterForm() {
                 {SOCIALS.map(([k, label]) => <Field key={k} label={label}><Input value={f.social?.[k] || ""} onChange={(e) => setF((s) => ({ ...s, social: { ...s.social, [k]: e.target.value } }))} placeholder="https://" inputMode="url" /></Field>)}
               </div>
             </div>
-          </Card>
+          </Card>}
         </div>
 
         <aside className="space-y-4 sm:space-y-5 lg:sticky lg:top-20 lg:self-start">

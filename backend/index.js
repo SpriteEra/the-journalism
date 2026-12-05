@@ -9,6 +9,7 @@ import { promoteScheduledLive } from './controller/live.news.controller.js';
 import { purgeOldLogs } from './controller/activitylog.controller.js';
 import { expireFeatured } from './utils/featured.js';
 import { onNewsChanged } from './utils/newsCache.js';
+import { startNewsScheduler } from './service/newsWorkflow.js';
 import { logger, purgeOldLogFiles } from './utils/logger.js';
 
 const removed = purgeOldLogFiles();
@@ -37,6 +38,7 @@ await app.listen({ port: Number(PORT), host: process.env.HOST || '0.0.0.0' });
 app.log.info(`Worker ${process.pid} - Fastify server is running on port ${PORT}`);
 
 // background jobs
+startNewsScheduler();                                                   // publishes SCHEDULED news when their time comes (every minute, safe on every worker)
 startYoutubeCron();                                                     // YT_AUTO_SYNC=true -> videos + shorts
 cron.schedule('* * * * *', () => promoteScheduledLive().catch((err) => app.log.error({ err }, 'promoteScheduledLive failed')));
 

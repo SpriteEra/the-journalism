@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ExternalLink, Radio, Search, Send, ChevronDown, RotateCcw, CheckCircle2, Circle, Lightbulb } from "lucide-react";
+import { ArrowLeft, ExternalLink, Radio, Search, Send, ChevronDown, RotateCcw, CheckCircle2, Circle, Lightbulb, Lock } from "lucide-react";
 import toast from "react-hot-toast";
 import httpClient from "../../api/httpClient";
 import usePermission from "../../hooks/usePermission";
@@ -8,11 +8,14 @@ import { useApiMutation } from "../../hooks/admin";
 import { useLiveNewsItem } from "../../hooks/live";
 import { Alert, Badge, Button, Card, ChipInput, ErrorState, Field, Input, PageLoader, StatusBadge, Tabs, Textarea, useConfirm } from "../../components/ui";
 import LiveEditor from "../../components/live/LiveEditor";
+import CreditPicker from "../../components/credit/CreditPicker";
+import { asPerson, creditId } from "../../lib/credit";
 import MediaImageField from "../../components/media/MediaImageField";
 import { cn } from "../../lib/cn";
 import { fromIstInput, fmtISTDateTime, toIstInput } from "../../lib/time";
 import { siteUrl } from "../../lib/share";
 import { truncate } from "../../utils/utils.js";
+import { makeSlug, onSlugInput } from "../../lib/slug.js";
 
 const LIST_PATH = "/dashboard/live";
 
@@ -46,6 +49,9 @@ function LiveForm({ live }) {
   const waiting = Boolean(live?.need_approval);                       // submitted, an approver has not decided yet
   const rejected = Boolean(live?.rejected_at) && !waiting;            // sent back with a reason
   const showModes = !waiting && (!editing || ["draft", "scheduled"].includes(status));
+  const [suggested, setSuggested] = useState("");
+  const [slugBusy, setSlugBusy] = useState(false);
+
 
   // local copy of the work in progress (survives refresh / crash). One key per story, one for "new".
   const draftKey = `live-draft:${live?.slug || "new"}`;
@@ -59,6 +65,7 @@ function LiveForm({ live }) {
   const [needsSave, setNeedsSave] = useState(false);
   const [seoOpen, setSeoOpen] = useState(Boolean(live?.seo?.metaTitle || live?.seo?.metaDescription || live?.seo?.focusKeyword));
 
+
   const [f, setF] = useState(() => {
     const base = {
       title: live?.title || "",
@@ -66,6 +73,7 @@ function LiveForm({ live }) {
       imageAlt: live?.imageAlt || "",
       slug: live?.slug || "",
       tags: (live?.tags || []).map((t) => ({ title: t })),
+      credit: asPerson(live?.credit),
       startTime: live?.startTime ? toIstInput(live.startTime) : "",
       mode: status === "scheduled" ? "scheduled" : (waiting || rejected) && live?.requestedStatus ? live.requestedStatus : "draft",
       seo: { metaTitle: live?.seo?.metaTitle || "", metaDescription: live?.seo?.metaDescription || "", focusKeyword: live?.seo?.focusKeyword || "" },
@@ -99,6 +107,19 @@ function LiveForm({ live }) {
     }, 5000);
     return () => clearInterval(id);
   }, [needsSave, draftKey]);
+
+
+  // preview only: while the slug is empty (nothing typed, nothing saved by the server), show one made from the title.
+  // It is never written into the form; the server makes the real one on save.
+  useEffect(() => {
+    if (slugLocked || f.slug.trim() || !f.title.trim()) { setSuggested(""); setSlugBusy(false); return undefined; }
+    let alive = true;
+    setSlugBusy(true);
+    const id = setTimeout(async () => {
+      try { const s = await makeSlug(f.title); if (alive) setSuggested(s); } finally { if (alive) setSlugBusy(false); }
+    }, 800);
+    return () => { alive = false; clearTimeout(id); };
+  }, [f.title, f.slug, slugLocked]);
 
   // warn before closing the tab with unsaved work
   useEffect(() => {
@@ -168,6 +189,8 @@ function LiveForm({ live }) {
       tags: f.tags.map((t) => t.title),
       seo,
     };
+    // credit (byline): "" removes it. Without credit.give an empty value is never sent (the server would refuse it).
+    if (creditId(f.credit) || can("credit.give")) payload.credit = creditId(f.credit);
     // image by reference: the library image id. "null" = removed. (An old cover that is not in the library is left as it is.)
     if (cover.id) payload.imageMedia = cover.id;
     else if (!cover.url) payload.imageMedia = "null";
@@ -349,6 +372,40 @@ function LiveForm({ live }) {
             </Card>
 
 
+
+            <CreditPicker value={f.credit} onChange={(p) => set({ credit: p })} />
+
+            <Card className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-fg">Page address</p>
+                {slugLocked && <Badge size="sm"><Lock className="mr-1 inline size-3" />Locked</Badge>}
+              </div>
+              <p className="break-all rounded-lg bg-surface-2 px-3 py-2 font-mono text-xs text-fg-muted">
+                {siteUrl(`/live/${f.slug.trim() || live?.slug || suggested || "…"}`)}
+              </p>
+              <Field
+                label="Slug"
+                hint={slugLocked
+                  ? "The address cannot change after the first publish."
+                  : "Suggested from the title. It is only a preview: nothing is saved until you use it or type your own. If you leave this empty, the address is made when the story is saved."}
+              >
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Input
+                      value={f.slug}
+                      disabled={slugLocked}
+                      maxLength={300}
+                      placeholder={slugBusy ? "Making the address…" : suggested || "my-live-story"}
+                      className="font-mono"
+                      onChange={(e) => onSlugInput(e, (v) => set({ slug: v }))}
+                    />
+                  </div>
+                  {!slugLocked && !f.slug.trim() && suggested && (
+                    <Button type="button" variant="outline" onClick={() => set({ slug: suggested })}>Use this</Button>
+                  )}
+                </div>
+              </Field>
+            </Card>
 
             <Card className="space-y-3">
               <p className="text-sm font-semibold text-fg">Tags</p>

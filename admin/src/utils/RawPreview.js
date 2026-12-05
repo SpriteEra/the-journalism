@@ -1,3 +1,14 @@
+const scriptCache = {};
+const loadScript = (src) =>
+(scriptCache[src] ||= new Promise((resolve, reject) => {
+  const s = document.createElement("script");
+  s.src = src;
+  s.async = true;
+  s.onload = resolve;
+  s.onerror = () => { delete scriptCache[src]; reject(new Error(`Could not load ${src}`)); };
+  document.head.appendChild(s);
+}));
+
 export default class RawPreview {
   static get toolbox() {
     return {
@@ -6,72 +17,93 @@ export default class RawPreview {
     };
   }
 
-  constructor({ data }) {
+  static get isReadOnlySupported() {
+    return true;
+  }
+
+  constructor({ data, readOnly }) {
     this.data = data || {};
+    this.readOnly = Boolean(readOnly);
     this.wrapper = null;
     this.textarea = null;
     this.preview = null;
+    this.timer = null;
   }
 
-  // Correct regex to strip out all <script> tags
+  // inert parse (a <template> never runs scripts or loads images), then drop scripts and unsafe attributes
   sanitizeHTML(html) {
-    return html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "");
+    const t = document.createElement("template");
+    t.innerHTML = html || "";
+    t.content.querySelectorAll("script, style, object, embed").forEach((n) => n.remove());
+    t.content.querySelectorAll("*").forEach((el) => {
+      [...el.attributes].forEach((a) => {
+        const name = a.name.toLowerCase();
+        if (
+          name.startsWith("on") ||
+          name === "srcdoc" ||
+          (["href", "src"].includes(name) && /^\s*javascript:/i.test(a.value))
+        ) {
+          el.removeAttribute(a.name);
+        }
+      });
+    });
+    return t.innerHTML;
   }
 
-  refreshPreview = () => {
-    if (this.preview && this.textarea) {
-      this.preview.innerHTML = this.sanitizeHTML(this.textarea.value);
+  async refreshPreview() {
+    if (!this.preview) return;
+    const raw = this.textarea ? this.textarea.value : this.data.html || "";
+    this.preview.innerHTML = this.sanitizeHTML(raw);
 
-      // Delay to ensure async scripts are loaded before processing
-      setTimeout(() => {
-        // Twitter embed processing for tweets
-        if (window.twttr && window.twttr.widgets) {
-          window.twttr.widgets.load(this.preview);
-        }
-
-        // Instagram embed processing for instagram posts
-        if (
-          window.instgrm &&
-          window.instgrm.Embeds &&
-          typeof window.instgrm.Embeds.process === "function"
-        ) {
-          window.instgrm.Embeds.process();
-        }
-      }, 100);
+    try {
+      if (/twitter-tweet/i.test(raw)) {
+        await loadScript("https://platform.twitter.com/widgets.js");
+        window.twttr?.widgets?.load(this.preview);
+      }
+      if (/instagram-media/i.test(raw)) {
+        await loadScript("https://www.instagram.com/embed.js");
+        window.instgrm?.Embeds?.process();
+      }
+    } catch (err) {
+      console.error("Embed script failed to load:", err);
     }
-  };
+  }
 
   render() {
     this.wrapper = document.createElement("div");
     this.wrapper.classList.add("raw-preview-wrapper");
 
-    this.textarea = document.createElement("textarea");
-    this.textarea.classList.add("cdx-input");
-    this.textarea.placeholder = "Paste your HTML code...";
-    this.textarea.value = this.data.html || "";
-
     this.preview = document.createElement("div");
     this.preview.classList.add("raw-preview");
 
-    this.refreshPreview();
+    if (!this.readOnly) {
+      this.textarea = document.createElement("textarea");
+      this.textarea.classList.add("cdx-input");
+      this.textarea.placeholder = "Paste your HTML code...";
+      this.textarea.value = this.data.html || "";
 
-    this.textarea.addEventListener("input", () => {
-      this.data.html = this.textarea.value;
-      this.refreshPreview();
+      this.textarea.addEventListener("input", () => {
+        this.data.html = this.textarea.value;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.refreshPreview(), 400);
+      });
+      this.wrapper.appendChild(this.textarea);
+    }
 
-      // Additional delayed refresh for async script initialization
-      setTimeout(this.refreshPreview, 100);
-    });
-
-    this.wrapper.appendChild(this.textarea);
     this.wrapper.appendChild(this.preview);
+    this.refreshPreview();
     return this.wrapper;
   }
 
-  save(blockContent) {
-    return {
-      html: this.textarea.value,
-    };
+  validate(data) {
+    return Boolean(data.html && data.html.trim());
+  }
+
+  save() {
+    return { html: this.textarea ? this.textarea.value : this.data.html || "" };
+  }
+
+  destroy() {
+    clearTimeout(this.timer);
   }
 }
-

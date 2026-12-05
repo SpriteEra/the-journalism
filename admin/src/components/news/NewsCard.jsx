@@ -1,14 +1,14 @@
 import { Link } from "react-router-dom";
-import { Clock, Eye, MoreVertical, Pencil, ScanEye, Share2, Trash2, History, Link2, MessageCircle } from "lucide-react";
+import { CalendarClock, Clock, Eye, MoreVertical, Pencil, ScanEye, Share2, Trash2, History, Link2, MessageCircle } from "lucide-react";
 import toast from "react-hot-toast";
 import { useTranslation } from "react-i18next";
 import { fmtDate } from "../../lib/api";
 import { handleImageError } from "../../utils/imageError";
 import { Avatar, Badge, Button, IconButton, Menu, MenuItem, MenuSeparator } from "../ui";
 import { siteUrl } from "../../lib/share";
+import { forLine, publishLine, statusOf } from "../../lib/newsStatus";
 
 
-export const statusOf = (n, draft) => (n.rejected_at && !n.need_approval ? { tone: "danger", label: "Rejected" } : draft ? { tone: "neutral", label: "Draft" } : n.need_approval ? { tone: "warning", label: "Needs approval" } : n.isPublished === false ? { tone: "neutral", label: "Unpublished" } : { tone: "success", label: "Published" });
 export const newsSitePath = (n) =>
   n?.slug && n?.primaryRoute?.slug ? `/${n.primaryRoute.slug}/news/${n.slug}` : `/news/${n?.news_id ?? ""}`;
 function ShareMenu({ item }) {
@@ -24,19 +24,28 @@ function ShareMenu({ item }) {
 }
 
 /**
- * One story.
+ * One story. Everything it shows comes from `status` (DRAFT, PENDING_REVIEW, SCHEDULED, PUBLISHED, REJECTED, ARCHIVED).
+ * `moreActions` = [{ key, icon, label, tone?, onClick }] are the status actions the list allows for this story (publish now, archive ...).
  *  layout="list": a compact row. The picture is flush with the card edges and as tall as the card, and the actions sit in the
  *                 right-hand column -so the card is only as tall as its text (about the height of the picture), with no footer row.
  *  layout="grid": a card with a big banner. Actions never hide behind hover (touch friendly).
  */
-export default function NewsCard({ item: n, layout = "grid", draft, needApproval, canEdit, canDelete, onEdit, onPreview, onHistory, onDelete }) {
+export default function NewsCard({ item: n, layout = "grid", canEdit, canDelete, onEdit, onPreview, onHistory, onDelete, moreActions = [] }) {
   const { t } = useTranslation();
-  const st = statusOf(n, draft);
+  const st = statusOf(n);
+  const live = n.status === "PUBLISHED";
+  const scheduled = n.status === "SCHEDULED";
   const authorName = n.author?.fullName || n.author?.username;
   const kwCount = (n.keywords?.hi?.length || 0) + (n.keywords?.en?.length || 0);
   const grid = layout === "grid";
-  const rejected = Boolean(n.rejected_at) && !n.need_approval;
-  const editLabel = needApproval ? t("Review") : rejected ? t("Fix & resubmit") : t("Edit");
+  const rejected = n.status === "REJECTED";
+  const editLabel = rejected ? t("Fix & resubmit") : t("Edit");
+
+  // publish date under the title, and where the story is for (category shows as a badge already, so the card lists the place)
+  const pl = publishLine(n);
+  const place = forLine(n).place;
+  const whenRow = pl && <p className="text-xs text-fg-muted"><span className="text-fg-subtle">{t(pl.label)}</span> {pl.value}{pl.extra ? <span className="text-fg-subtle"> · {pl.extra}</span> : null}</p>;
+  const forRow = place.length > 0 && <p className="line-clamp-1 text-xs text-fg-subtle" title={place.join(" · ")}>{t("For")}: <span className="text-fg-muted">{place.join(", ")}</span></p>;
 
   const rejectedBox = rejected && (
     <div className="rounded-lg border border-danger/20 bg-danger-soft px-2.5 py-2 text-xs">
@@ -63,13 +72,16 @@ export default function NewsCard({ item: n, layout = "grid", draft, needApproval
         <span className="truncate font-medium text-fg-muted">{authorName}</span>
         {n.approved_by && <span className="text-fg-faint">· {t("approved")}</span>}
       </span>
-      <span className="inline-flex items-center gap-1"><Clock className="size-3.5" />{fmtDate(n.createdAt, true)}</span>
-      {!draft && <span className="inline-flex items-center gap-1" title="Reads"><Eye className="size-3.5" />{(n.activity?.total_reads || 0).toLocaleString("en-IN")}</span>}
+      <span className="inline-flex items-center gap-1" title={t("When the story was written")}><Clock className="size-3.5" />{t("Added")} {fmtDate(n.createdAt, true)}</span>
+      {(live || n.status === "ARCHIVED") && <span className="inline-flex items-center gap-1" title="Reads"><Eye className="size-3.5" />{(n.activity?.total_reads || 0).toLocaleString("en-IN")}</span>}
     </div>
   );
 
-  const menu = (n.update_stack || canDelete) && (
-    <Menu trigger={<IconButton label="More" size="icon-sm"><MoreVertical className="size-4" /></IconButton>} width="w-44">
+  const archivedNote = n.status === "ARCHIVED" && n.archiveReason && <p className="line-clamp-2 text-xs text-fg-subtle">{n.archiveReason}</p>;
+  const menu = (n.update_stack || canDelete || moreActions.length > 0) && (
+    <Menu trigger={<IconButton label="More" size="icon-sm"><MoreVertical className="size-4" /></IconButton>} width="w-52">
+      {moreActions.map((a) => <MenuItem key={a.key} icon={a.icon} tone={a.tone} onClick={a.onClick}>{a.label}</MenuItem>)}
+      {moreActions.length > 0 && (n.update_stack || canDelete) && <MenuSeparator />}
       {n.update_stack && <MenuItem icon={History} onClick={onHistory}>{t("History")}</MenuItem>}
       {canDelete && <><MenuSeparator /><MenuItem icon={Trash2} tone="danger" onClick={onDelete}>{t("Delete")}</MenuItem></>}
     </Menu>
@@ -91,7 +103,10 @@ export default function NewsCard({ item: n, layout = "grid", draft, needApproval
 
         <div className="flex min-w-0 flex-1 flex-col gap-2 px-1 py-1.5 sm:py-2">
           {title}
+          {whenRow}
+          {forRow}
           {rejectedBox}
+          {archivedNote}
           {badges}
           {meta}
         </div>
@@ -101,18 +116,18 @@ export default function NewsCard({ item: n, layout = "grid", draft, needApproval
           {menu}
           {canEdit && (
             <>
-              <Button size="sm" variant={needApproval ? "primary" : "soft"} leftIcon={Pencil} onClick={onEdit} className="flex-1 sm:hidden">{editLabel}</Button>
+              <Button size="sm" variant="soft" leftIcon={Pencil} onClick={onEdit} className="flex-1 sm:hidden">{editLabel}</Button>
               <IconButton
                 label={editLabel}
                 title={editLabel}
                 size="icon-sm"
-                variant={needApproval ? "primary" : "soft"} onClick={onEdit} className="hidden sm:inline-grid"
+                variant="soft" onClick={onEdit} className="hidden sm:inline-grid"
               >
                 <Pencil className="size-4" />
               </IconButton>
             </>
           )}
-          {!draft && <ShareMenu item={n} />}
+          {live && <ShareMenu item={n} />}
           <IconButton
             label={t("Preview")}
             title={t("Preview")}
@@ -135,13 +150,16 @@ export default function NewsCard({ item: n, layout = "grid", draft, needApproval
       </Link>
       <div className="flex min-w-0 flex-1 flex-col gap-1 sm:gap-2 p-2 sm:p-4">
         {title}
+        {whenRow}
+        {forRow}
         {rejectedBox}
+        {archivedNote}
         {/* {badges} */}
         <div className="mt-auto sm:pt-1">{meta}</div>
         <div className="mt-1 sm:mt-2 flex items-center gap-1 sm:gap-1.5 border-t border-line pt-1.5 sm:pt-3">
-          {canEdit && <Button className="max-sm:rounded" size="sm" variant={needApproval ? "primary" : "soft"} leftIcon={Pencil} onClick={onEdit}>{editLabel}</Button>}
+          {canEdit && <Button className="max-sm:rounded" size="sm" variant="soft" leftIcon={Pencil} onClick={onEdit}>{editLabel}</Button>}
           <span className="ml-auto flex items-center">
-            {!draft && <ShareMenu item={n} />}
+            {live && <ShareMenu item={n} />}
             {menu}
           </span>
           <Button size="sm" variant="ghost" leftIcon={ScanEye} onClick={onPreview}>{t("Preview")}</Button>

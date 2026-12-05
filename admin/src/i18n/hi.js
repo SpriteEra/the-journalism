@@ -20,6 +20,15 @@ export const hi = {
   "Try again": "फिर से प्रयास करें", "Loading…": "लोड हो रहा है…", "Refresh": "रीफ़्रेश", "Download": "डाउनलोड",
   "Are you sure?": "क्या आप निश्चित हैं?", "Delete this story?": "क्या यह समाचार हटाएँ?", "Yes, delete": "हाँ, हटाएँ",
   "Log out": "लॉग आउट", "Light": "लाइट", "Dark": "डार्क", "System": "सिस्टम", "Theme": "थीम", "Language": "भाषा",
+  // ── news status workflow ──
+  "Archived": "संग्रहीत", "Archived news": "संग्रहीत समाचार", "Archive": "संग्रह में रखें", "Approved": "अनुमोदित", "Rejected": "अस्वीकृत",
+  "Scheduled news": "निर्धारित समाचार", "Publish now": "अभी प्रकाशित करें", "Publish again": "फिर से प्रकाशित करें", "Back to draft": "ड्राफ्ट में वापस",
+  "Reschedule": "समय बदलें", "Goes live": "लाइव होगा", "Save changes": "बदलाव सहेजें", "Nothing is archived": "कुछ भी संग्रहीत नहीं है",
+  "Nothing is scheduled": "कुछ भी निर्धारित नहीं है", "Scheduled between": "निर्धारित तारीखों के बीच", "Link locked": "लिंक लॉक है",
+  "Added": "जोड़ा गया", "For": "के लिए", "Edit history": "संपादन इतिहास", "Wants to go live": "लाइव होना चाहता है",
+  "Status history": "स्थिति का इतिहास", "Actions": "कार्य", "Story name in the link": "लिंक में समाचार का नाम", "Publish date": "प्रकाशन तिथि",
+  "Off the website. You can edit a story here and publish it again at the same link.": "वेबसाइट से हटा हुआ। यहाँ समाचार संपादित करके उसी लिंक पर फिर प्रकाशित कर सकते हैं।",
+  "Stories that will be published automatically at the time you set.": "वे समाचार जो तय समय पर अपने आप प्रकाशित होंगे।",
   // ── news list ──
   "Every published story. Use filters to narrow by category, place or date.": "सभी प्रकाशित समाचार। श्रेणी, स्थान या तारीख से फ़िल्टर करें।",
   "Search title, place, category or keyword (Enter)": "शीर्षक, स्थान, श्रेणी या कीवर्ड खोजें (Enter)",

@@ -45,9 +45,16 @@ vi.mock("../hooks/admin", async (orig) => {
   };
 });
 vi.mock("../hooks/news", () => ({
-  useFetchNews: () => q({ total: 1, news: [{ news_id: "n1", title: "मोदी की रैली", description: "d", banner: "https://x/y.jpg", createdAt: "2026-10-10T10:00:00Z", author: { _id: "u1", username: "ravi" }, category: [{ slug: "c", name: "Politics" }], tags: [{ slug: "t", title: "modi" }], keywords: { hi: ["मोदी"], en: ["modi"] }, activity: { total_reads: 12 }, need_approval: false, isPublished: true }] }),
+  // the list is asked for a status: the scheduled page gets a SCHEDULED story, every other page a published one
+  useFetchNews: ({ statuses } = {}) => q(statuses?.[0] === "SCHEDULED"
+    ? { total: 1, news: [{ news_id: "s1", title: "निर्धारित खबर", banner: "https://x/y.jpg", status: "SCHEDULED", publishAt: new Date(Date.now() + 3 * 3600_000).toISOString(), createdAt: "2026-10-10T10:00:00Z", author: { _id: "u1", username: "ravi" } }] }
+    : { total: 1, news: [{ news_id: "n1", title: "मोदी की रैली", description: "d", banner: "https://x/y.jpg", status: "PUBLISHED", publishAt: "2026-10-10T10:00:00Z", createdAt: "2026-10-10T10:00:00Z", author: { _id: "u1", username: "ravi" }, category: [{ slug: "c", name: "Politics" }], state: [{ slug: "up", displayName: "Uttar Pradesh" }], tags: [{ slug: "t", title: "modi" }], keywords: { hi: ["मोदी"], en: ["modi"] }, activity: { total_reads: 12 } }] }),
   useNewsAuthors: () => q([{ _id: "u1", username: "ravi", total: 3 }]),
-  useFetchScheduleNews: () => q({ total: 1, news: [{ news_id: "s1", title: "निर्धारित खबर", banner: "https://x/y.jpg", post_time: { date: "2026-10-20", time: "10:00 AM" }, author: { username: "ravi" } }] }),
+  useNewsStatusCounts: () => q({ DRAFT: 2, PENDING_REVIEW: 1, APPROVED: 0, SCHEDULED: 1, PUBLISHED: 12, REJECTED: 0, ARCHIVED: 4 }),
+  useNewsStatusLog: () => q([]),
+  checkNewsSlug: async () => ({ available: true, slug: "x" }),
+  newsApi: { publishNow: async () => ({}), archive: async () => ({}), publishArchived: async () => ({}), unschedule: async () => ({}), reschedule: async () => ({}) },
+  NEWS_KEYS: ["news"],
   useFetchBreakingNews: () => q({ total: 1, news: [{ _id: "b1", title: "ब्रेकिंग शीर्षक", createdAt: "2026-10-10T10:00:00Z", author: { username: "ravi" } }] }),
   fetchSingleNews: async () => ({}),
 }));
@@ -145,12 +152,40 @@ describe("new pages render without crashing", () => {
     expect(screen.getAllByRole("radiogroup").length).toBe(2);
   });
 
-  it("Scheduled news, Breaking news, Panchang follow the News structure (header + action, red Delete)", async () => {
+  it("the news table: publish date under the title, who it is for, and an Added column", async () => {
+    const News = (await import("./News")).default;
+    const { unmount } = mount(<News />);
+    expect(await screen.findByText("मोदी की रैली")).toBeTruthy();
+    // card view: publish date under the title, the place it is for, and when it was added
+    let text = document.body.textContent;
+    expect(text).toMatch(/Published\s+\d{2} \w{3} 2026/);       // the line under the title
+    expect(text).toMatch(/For:\s*Uttar Pradesh/);
+    expect(text).toMatch(/Added\s+\d{2} \w{3} 2026/);
+    // table view: topic + place under the title, "Added" column instead of "Time"
+    fireEvent.click(screen.getByRole("button", { name: /^List$/ }));
+    text = document.body.textContent;
+    expect(text).toMatch(/For:\s*Politics, ?Uttar Pradesh|For:\s*Politics\s*·\s*Uttar Pradesh/);
+    expect(screen.getAllByText("Added").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Time")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Grid$/ }));          // the layout choice is remembered: put it back for the next test
+    unmount();
+  });
+
+  it("News status tabs show a count per status, and a scheduled story shows when it goes live", async () => {
     const Sched = (await import("./ScheduledNews")).default;
     const { unmount } = mount(<Sched />);
     expect(await screen.findByText("Scheduled news")).toBeTruthy();
     expect(screen.getByText("निर्धारित खबर")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Delete/ }).className).toMatch(/danger/);
+    expect(screen.getAllByText("Scheduled").length).toBeGreaterThan(0);          // the status badge (and the tab)
+    expect(screen.getByText(/in 2h|in 3h/)).toBeTruthy();                        // time left
+    const tabs = screen.getByRole("tablist");
+    expect(tabs.textContent).toMatch(/Published/);
+    expect(tabs.textContent).toMatch(/Archived/);                                // the admin can publish, so the archive tab is there
+    unmount();
+  });
+
+  it("Breaking news, Panchang follow the News structure (header + action, red Delete)", async () => {
+    const { unmount } = mount(<div />);
     unmount();
     const Breaking = (await import("./BreakingNews")).default;
     const b = mount(<Breaking />);

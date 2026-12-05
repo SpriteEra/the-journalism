@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import usePermission from "../../hooks/usePermission";
 import { useActivityLogs, useReporterPerformance, useUserDetail } from "../../hooks/admin";
 import { useFetchNews } from "../../hooks/news";
+import { statusOf } from "../../lib/newsStatus";
 import { fmtDate } from "../../lib/api";
 import { fmtIST } from "../../lib/time";
 import RangePicker, { rangeFromDays } from "../../components/analytics/RangePicker";
@@ -16,7 +17,7 @@ import InfoTip from "../../components/ui/InfoTip"; // adjust the path if needed
 import { Button, Badge, Card, CardHeader, DataTable, EmptyState, ErrorState, PageHeader, Pagination, Skeleton, StatCard, StatusBadge, Tabs } from "../../components/ui";
 
 const num = (n) => Number(n || 0).toLocaleString("en-IN");
-const statusTone = (n) => (n.need_approval ? ["warning", "Needs approval"] : n.draft ? ["neutral", "Draft"] : n.isPublished ? ["success", "Published"] : ["neutral", "Unpublished"]);
+const statusTone = (n) => { const s = statusOf(n); return [s.tone, s.label]; };
 
 function Block({ title, description, info, loading, children, className, height = "h-56", empty }) {
   return (
@@ -36,7 +37,7 @@ function StoriesTab({ id }) {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const [draft, setDraft] = useState(false);
-  const { data, isPending, error, refetch } = useFetchNews({ page, limit: 10, draft, filters: { author: id } });
+  const { data, isPending, error, refetch } = useFetchNews({ page, limit: 10, statuses: draft ? ["DRAFT", "REJECTED"] : ["PUBLISHED"], filters: { author: id } });
   return (
     <Card padded={false}>
       <div className="flex flex-col gap-3 border-b border-line p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
@@ -111,8 +112,8 @@ export default function ReporterProfile() {
     { value: "stories", label: t("Stories"), icon: FileText },
     { value: "uploads", label: t("Uploads"), icon: Film },
     // can("logs.view") && { value: "activity", label: t("Activity"), icon: ScrollText },
-    { value: "account", label: "Account", icon: UserCog },
-    { value: "access", label: "Access", icon: ShieldCheck },
+    u?.accountType !== "guest" && { value: "account", label: "Account", icon: UserCog },     // a guest has no login, so nothing to manage here
+    u?.accountType !== "guest" && { value: "access", label: "Access", icon: ShieldCheck },
   ].filter(Boolean);
 
   return (
@@ -125,8 +126,8 @@ export default function ReporterProfile() {
       />
 
       <ProfileHeader className="mb-4 sm:mb-5" name={name} src={u?.profile || rep.profile}
-        badges={<>{u && <Badge tone={u.role === "admin" ? "accent" : "primary"} className="capitalize">{u.role}</Badge>}{u && (u.is_blocked ? <StatusBadge status="blocked" /> : <StatusBadge status="active" />)}
-          {u && <Badge
+        badges={<>{u && (u.accountType === "guest" ? <Badge tone="neutral">Guest</Badge> : <Badge tone={u.role === "admin" ? "accent" : "primary"} className="capitalize">{u.role}</Badge>)}{u && (u.is_blocked ? <StatusBadge status="blocked" /> : <StatusBadge status="active" />)}
+          {u && u.accountType !== "guest" && <Badge
             tone={u.trusted || u.role === "admin" ? "success" : "neutral"}
             size="sm"
           >
@@ -137,7 +138,7 @@ export default function ReporterProfile() {
         subtitle={u?.designation ? `${u.designation}${u.location ? ` · ${u.location}` : ""}` : u?.location}
         about={u?.about}
         actions={can("user.update") && <Button as={Link} to={`/dashboard/reporters/${id}/edit`} size="sm" variant="outline" leftIcon={Pencil}>Edit profile</Button>}
-        meta={<>{u && <span>@{u.username}</span>}{u && <span className="inline-flex min-w-0 items-center gap-1.5"><Mail className="size-4 shrink-0" /><span className="truncate">{u.email}</span></span>}{u && <span className="inline-flex items-center gap-1.5"><CalendarDays className="size-4 shrink-0" />{t("Joined")} {fmtDate(u.createdAt)}</span>}{r?.summary.lastPublishedAt && <span className="inline-flex items-center gap-1.5"><Clock className="size-4 shrink-0" />{t("Last active")} {fmtDate(r.summary.lastPublishedAt)}</span>}</>}>
+        meta={<>{u && <span>@{u.username}</span>}{u && u.accountType !== "guest" && <span className="inline-flex min-w-0 items-center gap-1.5"><Mail className="size-4 shrink-0" /><span className="truncate">{u.email}</span></span>}{u && <span className="inline-flex items-center gap-1.5"><CalendarDays className="size-4 shrink-0" />{t("Joined")} {fmtDate(u.createdAt)}</span>}{r?.summary.lastPublishedAt && <span className="inline-flex items-center gap-1.5"><Clock className="size-4 shrink-0" />{t("Last active")} {fmtDate(r.summary.lastPublishedAt)}</span>}</>}>
         {u?.is_blocked && <span className="absolute inset-x-0 bottom-0 bg-danger px-4 py-1.5 text-xs font-medium text-paper">Blocked{u.blockReason ? `: ${u.blockReason}` : ""}{u.blockedUntil ? ` · until ${fmtDate(u.blockedUntil)}` : ""}</span>}
       </ProfileHeader>
 

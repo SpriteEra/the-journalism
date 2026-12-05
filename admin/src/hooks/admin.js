@@ -30,6 +30,8 @@ export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => get
 
 // users
 export const useUsers = (params) => useQuery({ queryKey: ["users", params], queryFn: () => get("/reporters", params), placeholderData: (p) => p });
+// people a story can be credited to (needs credit.give). Guests are included.
+export const useCreditPeople = (search, exclude, enabled = true) => useQuery({ queryKey: ["credit-people", search, exclude], queryFn: () => get("/credit/reporters", { search, exclude, limit: 20 }), enabled, select: (d) => d.reporters, placeholderData: (p) => p, staleTime: 20_000 });
 export const useUserDetail = (id) => useQuery({ queryKey: ["user", id], queryFn: () => get(`/reporters/${id}`), enabled: Boolean(id) });
 
 // tags

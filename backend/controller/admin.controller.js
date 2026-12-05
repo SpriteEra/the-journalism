@@ -11,7 +11,9 @@ import bcrypt from 'bcryptjs'
 import { fileURLToPath } from 'url';
 import AdminNotification from "../model/admin.notificaiton.modal.js";
 import UpdateStack from "../model/updatedstack.model.js";
-import { P, DEFAULT_ROLE } from "../config/permissions.js";
+import { P, DEFAULT_ROLE, GUEST_ROLE } from "../config/permissions.js";
+import validator from "validator";
+import { isPlaceholderEmail } from "../utils/guest.js";
 import { missingFrom, validatePermissionList } from "../utils/permissions.js";
 import { buildAccess, getRoleByName } from "../service/access.service.js";
 import { dropProfilePhoto, parseAuthorFields, storeProfilePhoto } from "../utils/authorProfile.js";
@@ -21,7 +23,7 @@ const __dirname = path.dirname(__filename);
 // ═════════════════════════ helpers ═════════════════════════
 const isId = (v) => mongoose.Types.ObjectId.isValid(v);
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const SAFE_FIELDS = 'username email fullName profile about designation phone location social role trusted is_blocked blockReason blockedAt blockedUntil blocked_By permissionOverrides account_info update_stack isDeleted createdAt updatedAt';
+const SAFE_FIELDS = 'username email fullName profile about designation phone location social role trusted accountType guest is_blocked blockReason blockedAt blockedUntil blocked_By permissionOverrides account_info update_stack isDeleted createdAt updatedAt';
 const publicUser = (u) => {
     const o = typeof u.toObject === 'function' ? u.toObject() : { ...u };
     delete o.password; delete o.refreshToken; delete o.resetPasswordToken; delete o.resetPasswordExpire; delete o.fcm; delete o.__v;
@@ -65,6 +67,7 @@ const assertCanAssignRole = async (req, roleName) => {
     const role = await getRoleByName(name);
     if (!role) throw new ErrorHandler(400, `Role "${name}" does not exist`);
     if (!role.isActive) throw new ErrorHandler(400, `Role "${name}" is disabled`);
+    if (name === GUEST_ROLE) throw new ErrorHandler(400, 'The "guest" role cannot be assigned; promote the guest to a reporter instead');
     if (!req.access.isSuper) {
         const missing = missingFrom(role.permissions, req.access.permissions);
         if (missing.length) throw new ErrorHandler(403, `You cannot assign role "${name}": it holds permissions you do not have`);
@@ -83,7 +86,7 @@ const pushStack = async (user, req, description) => {
 
 // GET /admin/reporters?page=&limit=&role=&search=&status=active|blocked&trusted=true|false
 export const getUsers = tryCatch(async (req, res) => {
-    let { page, limit, role, search, status, trusted } = req.query;
+    let { page, limit, role, search, status, trusted, accountType } = req.query;
     limit = Math.min(Math.max(parseInt(limit) || 10, 1), 100);
     page = Math.max(parseInt(page) || 1, 1);
 
@@ -92,6 +95,8 @@ export const getUsers = tryCatch(async (req, res) => {
     if (status === 'blocked') query.is_blocked = true;
     if (status === 'active') query.is_blocked = false;
     if (trusted === 'true' || trusted === 'false') query.trusted = trusted === 'true';
+    if (accountType === 'guest') query.accountType = 'guest';                    // guest reporters only
+    if (accountType === 'staff') query.accountType = { $ne: 'guest' };           // everybody else (old users have no accountType)
     if (search) {
         const regex = new RegExp(escapeRegex(search), 'i');
         query.$or = [{ username: regex }, { email: regex }, { fullName: regex }];
@@ -164,6 +169,7 @@ export const updateUser = tryCatch(async (req, res) => {
     const author = parseAuthorFields(req.body);
 
     const changes = [];
+    if (user.accountType === 'guest' && email !== undefined) throw new ErrorHandler(400, 'A guest has no email: promote them to a reporter to set one');
     if (email !== undefined && String(email).toLowerCase() !== user.email) {
         const clash = await User.exists({ email: String(email).toLowerCase(), _id: { $ne: user._id } });
         if (clash) throw new ErrorHandler(400, 'Another user already uses this email');
@@ -176,6 +182,7 @@ export const updateUser = tryCatch(async (req, res) => {
     if (req.files?.profile) { oldPhoto = user.profile; user.profile = await storeProfilePhoto(req.files.profile); changes.push('profile photo updated'); }
 
     if (role !== undefined && String(role).toLowerCase() !== user.role) {
+        if (user.accountType === 'guest') throw new ErrorHandler(400, 'This is a guest: promote them first (PATCH /guests/:id/promote), which also sets their role');
         if (!req.can(P.USER_ASSIGN_ROLE)) throw new ErrorHandler(403, `Missing permission: ${P.USER_ASSIGN_ROLE}`);
         assertNotSelf(req, user, 'change the role of');
         await assertCanAssignRole(req, role);
@@ -197,6 +204,7 @@ export const assignRole = tryCatch(async (req, res) => {
     const user = await findTarget(req.params.id);
     const roleName = String(req.body.role || '').trim().toLowerCase();
     if (!roleName) throw new ErrorHandler(400, 'role is required');
+    if (user.accountType === 'guest') throw new ErrorHandler(400, 'This is a guest: promote them first (PATCH /guests/:id/promote), which also sets their role');
     if (roleName === user.role) return res.status(200).json({ success: true, message: 'User already has this role', user: publicUser(user) });
 
     assertNotSelf(req, user, 'change the role of');
@@ -215,6 +223,7 @@ export const assignRole = tryCatch(async (req, res) => {
 // PUT /admin/reporters/:id/permissions   { grant:[...], deny:[...] }   (concrete keys only, replaces both lists)
 export const setUserPermissions = tryCatch(async (req, res) => {
     const user = await findTarget(req.params.id);
+    if (user.accountType === 'guest') throw new ErrorHandler(400, 'A guest has no permissions: promote them to a reporter first');
     assertNotSelf(req, user, 'change the permissions of');
     await assertOutranks(req, user, 'change the permissions of');
     if (user.role === 'admin') throw new ErrorHandler(400, 'Admins always have full access; overrides do not apply. Change their role instead');
@@ -232,6 +241,55 @@ export const setUserPermissions = tryCatch(async (req, res) => {
     await pushStack(user, req, `Permission overrides updated (grant: ${grant.length}, deny: ${deny.length})`);
     const access = await buildAccess(user);
     res.status(200).json({ success: true, message: 'Permissions updated', overrides: user.permissionOverrides, effective: [...access.permissions].sort() });
+});
+
+// ═════════════════════════ guests ═════════════════════════
+
+// PATCH /admin/guests/:id/promote   { email, password, role?, fullName?, about?, designation?, profile? (photo) }
+// needs `user.create` (the permission that creates reporters). No verification step: promoting IS the decision.
+// A guest has no usable login. Promoting gives them a real email + password and a role (default "reporter"), and the same
+// profile rules as POST /add-reporter apply (photo + about of 20+ characters must exist after the merge).
+// Picking a role other than the default also needs `user.assign.role`, exactly like creating a reporter.
+export const promoteGuest = tryCatch(async (req, res) => {
+    const user = await findTarget(req.params.id);
+    if (user.accountType !== 'guest') throw new ErrorHandler(400, 'This user is not a guest');
+    assertNotSelf(req, user, 'promote');
+
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const roleName = String(req.body.role || DEFAULT_ROLE).trim().toLowerCase();
+    if (!email || !validator.isEmail(email) || isPlaceholderEmail(email)) throw new ErrorHandler(400, 'A real email address is required');
+    if (password.length < 5) throw new ErrorHandler(400, 'Password must be at least 5 characters long');
+    if (roleName !== DEFAULT_ROLE && !req.can(P.USER_ASSIGN_ROLE)) throw new ErrorHandler(403, `Missing permission: ${P.USER_ASSIGN_ROLE} (needed to promote to the "${roleName}" role)`);
+    await assertCanAssignRole(req, roleName);
+    if (await User.exists({ email, _id: { $ne: user._id } })) throw new ErrorHandler(400, 'Another user already uses this email');
+
+    // optional profile touch-ups, then the reporter rules: photo + about are required
+    const author = parseAuthorFields(req.body);
+    let newPhoto = '';
+    if (req.files?.profile) newPhoto = await storeProfilePhoto(req.files.profile);
+    const finalAbout = author.about ?? user.about;
+    if (String(finalAbout || '').trim().length < 20) { await dropProfilePhoto(newPhoto); throw new ErrorHandler(400, 'About is required (at least 20 characters) before a guest can become a reporter'); }
+    if (!newPhoto && !user.profile) throw new ErrorHandler(400, 'A profile photo is required before a guest can become a reporter');
+
+    const oldPhoto = newPhoto ? user.profile : '';
+    Object.assign(user, author);
+    if (newPhoto) user.profile = newPhoto;
+    user.email = email;
+    user.password = password;                       // hashed by the model's pre-save hook
+    user.role = roleName;
+    user.accountType = 'staff';                     // from now on a normal account: it can sign in
+    user.trusted = false;
+    user.permissionOverrides = { grant: [], deny: [] };
+    user.refreshToken = '';
+    user.resetPasswordToken = undefined; user.resetPasswordExpire = undefined;
+    user.guest = { ...(user.guest?.toObject?.() ?? user.guest ?? {}), promotedBy: req.user._id, promotedAt: new Date() };
+    try { await user.save(); }
+    catch (e) { await dropProfilePhoto(newPhoto); throw e; }
+    if (oldPhoto) await dropProfilePhoto(oldPhoto);
+    await pushStack(user, req, `Guest promoted to "${roleName}"`);
+
+    res.status(200).json({ success: true, message: 'Guest promoted. They can sign in now.', user: publicUser(user) });
 });
 
 // PATCH /admin/block-unblock   { userId, action: "block"|"unblock", reason?, until? (ISO date, temporary block) }
@@ -286,6 +344,7 @@ export const updateTrust = tryCatch(async (req, res) => {
     if (typeof trusted !== "boolean") return res.status(400).json({ message: "Trusted field must be a boolean" });
 
     const existingUser = await findTarget(email);
+    if (existingUser.accountType === 'guest') throw new ErrorHandler(400, 'A guest cannot be trusted: promote them to a reporter first');
     const access = await buildAccess(existingUser);
     if (access.isSuper || existingUser.role === 'admin') {
         return res.status(403).json({ success: false, message: "Cannot update trust status for admins" });
@@ -373,6 +432,7 @@ export const resetPassword = tryCatch(async (req, res) => {
     if (String(otp) !== entry.otp) return res.status(400).json({ success: false, message: "Invalid OTP" });
 
     const user = await findTarget(username);
+    if (user.accountType === 'guest') throw new ErrorHandler(400, 'A guest has no password: promote them to a reporter instead');
     if (String(user._id) !== String(req.user._id)) await assertOutranks(req, user, 'reset the password of');
 
     otpStore.delete(String(req.user._id));

@@ -34,7 +34,7 @@ export default function ReviewDetail() {
     const [preview, setPreview] = useState(null);
 
     const call = (action, body) => httpClient.patch(`/review/${type}/${id}/${action}`, body).then((r) => r.data);
-    const approve = useApiMutation(() => call("approve"), { invalidate: INVALIDATE, success: "Approved and published", onSuccess: () => navigate(QUEUE) });
+    const approve = useApiMutation(() => call("approve"), { invalidate: [...INVALIDATE, "news-counts"], success: (d) => d?.message || "Approved and published", onSuccess: () => navigate(QUEUE) });
     const reject = useApiMutation(() => call("reject", { reason }), { invalidate: INVALIDATE, success: "Sent back to the author", onSuccess: () => navigate(QUEUE) });
     const resubmit = useApiMutation(() => call("resubmit", { note }), { invalidate: INVALIDATE, success: "Sent for approval again", onSuccess: () => setNote("") });
 

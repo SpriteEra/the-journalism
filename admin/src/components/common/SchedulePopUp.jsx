@@ -43,6 +43,7 @@ const SchedulePopUp = ({
   popupOpen,
   setPopUpOpen,
   handleSchedule,
+  allowPast = false,          // admin only: a date in the past publishes the story now with that date (the server checks the role again)
   post_time,
   handleTimeChange,
   handleDateChange,
@@ -82,12 +83,16 @@ const SchedulePopUp = ({
   const chosenLabel = timeOptions[timeIndex];
 
   // is the chosen moment already gone?
-  const inPast = useMemo(() => {
-    if (!timeChosen || dateValue !== today) return false;
+  const gone = useMemo(() => {
+    if (!timeChosen) return false;
+    if (dateValue < today) return true;
+    if (dateValue !== today) return false;
     const mins = toMinutes(chosenLabel);
     const now = new Date();
     return mins !== null && mins <= now.getHours() * 60 + now.getMinutes();
   }, [timeChosen, dateValue, today, chosenLabel]);
+  const inPast = gone && !allowPast;            // nobody else may pick it
+  const backdating = gone && allowPast;         // admin: publish now, dated in the past
 
   const summary = useMemo(() => {
     if (!dateValue || !timeChosen) return null;
@@ -99,21 +104,21 @@ const SchedulePopUp = ({
   const submit = async () => {
     if (saving) return;
     setSaving(true);
-    try { await handleSchedule(); } finally { setSaving(false); }
+    try { await handleSchedule({ backdate: backdating }); } finally { setSaving(false); }
   };
 
   return (
     <Modal
       open={popupOpen}
       onClose={() => setPopUpOpen(false)}
-      title="Schedule post"
-      description="Choose when this story should go live."
+      title={backdating ? "Publish with a past date" : "Schedule post"}
+      description={allowPast ? "Choose when this story should go live. As an admin you can also pick a date in the past." : "Choose when this story should go live."}
       icon={CalendarClock}
       size="md"
       footer={
         <>
           <Button variant="outline" onClick={() => setPopUpOpen(false)} disabled={saving}>Back</Button>
-          <Button leftIcon={CalendarClock} loading={saving} disabled={!timeChosen || inPast} onClick={submit}>Schedule</Button>
+          <Button leftIcon={CalendarClock} loading={saving} disabled={!timeChosen || inPast} onClick={submit}>{backdating ? "Publish now with this date" : "Schedule"}</Button>
         </>
       }
     >
@@ -127,7 +132,7 @@ const SchedulePopUp = ({
             id="schedule-date"
             type="date"
             value={dateValue}
-            min={today}
+            min={allowPast ? undefined : today}
             onChange={(e) => pickDate(e.target.value)}
             className="h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-sm text-fg focus-ring"
           />
@@ -152,9 +157,11 @@ const SchedulePopUp = ({
         </section>
 
         {/* result */}
-        <div className={cn("rounded-xl border p-3 text-sm", inPast ? "border-warning/40 bg-warning-soft text-fg" : "border-line bg-surface-2/60 text-fg-muted")}>
+        <div className={cn("rounded-xl border p-3 text-sm", inPast || backdating ? "border-warning/40 bg-warning-soft text-fg" : "border-line bg-surface-2/60 text-fg-muted")}>
           {inPast ? (
             <>That time has already passed today. Pick a later time or another date.</>
+          ) : backdating ? (
+            <>This moment is in the past. The story is <b className="text-fg">published immediately</b> and shows <b className="text-fg">{summary}</b> as its publish date.</>
           ) : summary ? (
             <>Goes live on <b className="text-fg">{summary}</b>.</>
           ) : (

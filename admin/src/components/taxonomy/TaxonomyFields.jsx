@@ -190,6 +190,7 @@ export const normalizeBlog = (news = {}) => {
     slug: news.slug || "",
     related: (Array.isArray(news.relatedNews) ? news.relatedNews : []).filter((r) => r && r.news_id).map((r) => ({ news_id: r.news_id, title: r.title, banner: r.banner })),
     primaryRoute: news.primaryRoute?.ref ? { kind: news.primaryRoute.kind, id: String(news.primaryRoute.ref) } : undefined,
+    primarySlug: news.primaryRoute?.slug || "",          // the section already in the link (it can no longer change after the first publish)
     feature: news.feature || (news.featured?.isFeatured && new Date(news.featured.until) > new Date() ? { enabled: true, until: toIstInput(news.featured.until) } : { enabled: false, until: "" }),
     keywords: { hi: Array.isArray(news.keywords?.hi) ? news.keywords.hi : [], en: Array.isArray(news.keywords?.en) ? news.keywords.en : [] },
   };

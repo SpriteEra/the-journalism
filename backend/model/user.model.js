@@ -60,6 +60,15 @@ const userSchema = new mongoose.Schema({
         type: Boolean,
         default: false,
     },
+    // 'staff' = normal account (every user created before guests existed has no value = staff).
+    // 'guest' = a byline-only person: it can be credited, but it can NOT sign in (random unknown password, placeholder email)
+    //           until somebody with `user.create` promotes it to a reporter (accountType becomes 'staff').
+    accountType: { type: String, enum: ['staff', 'guest'], default: 'staff', index: true },
+    guest: {
+        createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        promotedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        promotedAt: { type: Date },
+    },
     account_info: {
         total_news: {
             type: Number,

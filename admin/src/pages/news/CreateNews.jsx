@@ -5,6 +5,9 @@ import Loader from "../../components/Loader.jsx";
 import PublishForm from "../../components/PublishForm.jsx";
 import httpClient from "../../api/httpClient.js";
 import { normalizeBlog } from "../../components/taxonomy/TaxonomyFields.jsx";
+import usePermission from "../../hooks/usePermission.js";
+import { Alert, Button } from "../../components/ui";
+import { Link } from "react-router-dom";
 const Todaydate = new Date().toISOString().split("T")[0];
 const blogStructure = {
   title: "",
@@ -46,9 +49,9 @@ const CreateNews = () => {
   const [editorState, setEditorState] = useState("editor");
   const [textEditor, setTextEditor] = useState({ isReady: false });
   const [hasChanges, setHasChanges] = useState(false);
-
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
-  // console.log(access_token)
+  const { can } = usePermission();
 
   useEffect(() => {
     if (!news_id) {
@@ -58,35 +61,37 @@ const CreateNews = () => {
     const query = new URLSearchParams(window.location.search);
     const type = query.get("type");
 
-    let fetchUrl = "/";
-
-    switch (type) {
-      case "schedule_news":
-        fetchUrl = "/get-scheduled-news";
-        break;
-      case "guest-news":
-        fetchUrl = "/get-guest-news";
-        break;
-
-      default:
-        fetchUrl = "/get-single-news";
-        break;
-    }
+    // a scheduled story is an ordinary News (status SCHEDULED): every news is read from the same place
+    const fetchUrl = type === "guest-news" ? "/get-guest-news" : "/get-single-news";
     httpClient
-      .get(fetchUrl + `?news_id=${news_id}`, {
-        news_id,
-        mode: "edit",
+      .get(fetchUrl + `?news_id=${news_id}`)
+      .then(({ data }) => {
+        const next = data?.news ? normalizeBlog(data.news) : null;
+        if (!next) throw new Error("This story could not be found.");
+        setBlog(next);
       })
-      .then(({ data: { news } }) => {
-        setBlog(normalizeBlog(news));
-        setLoading(false);
-      })
-      .catch((err) => {
-        setBlog(null);
-        setLoading(false);
-        console.log(err);
-      });
+      .catch((err) => setLoadError(err?.response?.data?.error || err.message || "Could not load this story."))
+      .finally(() => setLoading(false));
   }, [news_id]);
+
+  // archived news is edit-only and has its own permission (the server checks it again on save)
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 py-10">
+        <Alert tone="danger">{loadError}</Alert>
+        <Button as={Link} to="/dashboard/news" variant="outline">Back to news</Button>
+      </div>
+    );
+  }
+
+  if (!loading && blog?.status === "ARCHIVED" && !can("news.edit_archived")) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 py-10">
+        <Alert tone="warning">This story is archived. You need the permission “Edit archived news” to change it.</Alert>
+        <Button as={Link} to="/dashboard/archived-news" variant="outline">Back to archived news</Button>
+      </div>
+    );
+  }
 
   return (
     <EditorContext.Provider

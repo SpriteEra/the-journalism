@@ -27,6 +27,7 @@ export const PERMISSIONS = {
     NEWS_PUBLISH: 'news.publish',         // publish without waiting for approval
     NEWS_APPROVE: 'news.approve',         // approve other people's pending news
     NEWS_SCHEDULE: 'news.schedule',
+    NEWS_EDIT_ARCHIVED: 'news.edit_archived',   // edit a story that sits in the archive (archived news is edit-only; publishing it again needs news.publish)
     NEWS_FEATURE: 'news.feature',         // pick the one FEATURED story shown at the very top of the site (admin by default)
 
     // ── live news ───────────────────────────────────────────────────────────
@@ -125,6 +126,11 @@ export const PERMISSIONS = {
     USER_ASSIGN_ROLE: 'user.assign.role',
     USER_PERMISSIONS: 'user.permissions',             // per-user grant / deny overrides
 
+    // ── credit & guest reporters ────────────────────────────────────────────
+    CREDIT_GIVE: 'credit.give',           // ONLY: give the byline of a news / live news to a reporter or guest (does not allow creating guests)
+    GUEST_CREATE: 'guest.create',         // ONLY: create a guest (fullName, username, profile, about, designation). A guest can never sign in.
+                                          // Promoting a guest to reporter needs `user.create` (the same permission that creates reporters).
+
     // ── roles ───────────────────────────────────────────────────────────────
     ROLE_VIEW: 'role.view',
     ROLE_CREATE: 'role.create',
@@ -148,6 +154,7 @@ export const PERMISSION_CATALOG = [
             [P.NEWS_DELETE_ANY, 'Delete anybody\'s news'],
             [P.NEWS_PUBLISH, 'Publish own news directly, without approval'],
             [P.NEWS_SCHEDULE, 'Schedule news for later'],
+            [P.NEWS_EDIT_ARCHIVED, 'Edit archived news (archived news can only be edited and published again)'],
             [P.NEWS_FEATURE, 'Choose the featured story at the top of the site'],
         ]
     },
@@ -284,6 +291,8 @@ export const PERMISSION_CATALOG = [
             [P.USER_PASSWORD_RESET, 'Reset other users\' passwords'],
             [P.USER_ASSIGN_ROLE, 'Assign roles to users'],
             [P.USER_PERMISSIONS, 'Grant / deny single permissions per user'],
+            [P.CREDIT_GIVE, 'Give credit (byline) of a news / live news to a reporter or guest (only this)'],
+            [P.GUEST_CREATE, 'Create guests: name, username, photo, about, designation (only this; guests cannot sign in)'],
             [P.ROLE_VIEW, 'View roles'],
             [P.ROLE_CREATE, 'Create roles'],
             [P.ROLE_UPDATE, 'Edit roles'],
@@ -316,19 +325,28 @@ export const SYSTEM_ROLES = Object.freeze({
             P.TOOLS_AI, P.TRASH_VIEW_OWN, P.REPORTER_PERFORMANCE_OWN,
             P.YT_CREATE, P.YT_MANAGE_OWN,
             P.MEDIA_VIEW, P.MEDIA_UPLOAD, P.MEDIA_MANAGE_OWN,
-
+            P.CREDIT_GIVE, P.GUEST_CREATE,
         ],
     },
+    // role of a guest until somebody with `user.create` promotes them to reporter: holds NO permission (and a guest cannot log in anyway)
+    guest: {
+        displayName: 'Guest',
+        description: 'Byline-only person. Has no permissions and cannot sign in. Replaced by a real role when promoted to reporter.',
+        permissions: [],
+    },
 });
+
+export const GUEST_ROLE = 'guest';
 
 /**
  * Bump when new permissions are added to a built-in role's defaults. On boot, roles saved with an older
  * `defaultsVersion` get the NEW default keys added (nothing is ever removed, admin edits are kept).
  */
 
-export const SYSTEM_ROLE_VERSION = 4;
+export const SYSTEM_ROLE_VERSION = 5;
 export const SYSTEM_ROLE_ADDED_IN_V3 = Object.freeze({ reporter: [P.YT_CREATE, P.YT_MANAGE_OWN] });
 export const SYSTEM_ROLE_ADDED_IN_V4 = Object.freeze({ reporter: [P.MEDIA_VIEW, P.MEDIA_UPLOAD, P.MEDIA_MANAGE_OWN] });
+export const SYSTEM_ROLE_ADDED_IN_V5 = Object.freeze({ reporter: [P.CREDIT_GIVE, P.GUEST_CREATE] });
 
 export const SYSTEM_ROLE_NAMES = Object.freeze(Object.keys(SYSTEM_ROLES));
 export const DEFAULT_ROLE = 'reporter';
@@ -337,5 +355,5 @@ export const DEFAULT_ROLE = 'reporter';
 export const RETIRED_PERMISSIONS = Object.freeze([
     'event.create', 'event.manage.own', 'event.manage.any', 'event.publish', 'event.approve', 'event.category.manage',
     'gallery.create', 'gallery.manage.own', 'gallery.manage.any', 'gallery.publish', 'gallery.approve',
-    'breaking.manage', 'panchang.manage', 'district.create', 'district.update', 'district.delete', 'yt.manage', 'topic.create', 'topic.update', 'topic.delete', 'topic.merge',
+    'breaking.manage', 'panchang.manage', 'district.create', 'district.update', 'district.delete', 'yt.manage', 'guest.verify', 'topic.create', 'topic.update', 'topic.delete', 'topic.merge',
 ]);

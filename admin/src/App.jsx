@@ -27,6 +27,7 @@ const Videos = lazy(() => import("./pages/Videos"));
 const BreakingNews = lazy(() => import("./pages/BreakingNews"));
 const ScheduledNews = lazy(() => import("./pages/ScheduledNews"));
 const DraftNews = lazy(() => import("./pages/DraftNews"));
+const ArchivedNews = lazy(() => import("./pages/ArchivedNews"));
 const CreateNews = lazy(() => import("./pages/news/CreateNews"));
 const CreateVideo = lazy(() => import("./pages/video/CreateVideo"));
 const UpdateVideo = lazy(() => import("./pages/video/UpdateVideo"));
@@ -180,6 +181,7 @@ const App = () => {
             <Route path="news/edit-news/:news_id" element={<ProtectedRoute component={CreateNews} permission={["news.update.own", "news.update.any"]} />} />
             <Route path="draft-news" element={<ProtectedRoute component={DraftNews} permission={["news.view.own", "news.view.all"]} />} />
             <Route path="schedule-news" element={<ProtectedRoute component={ScheduledNews} permission="news.schedule" />} />
+            <Route path="archived-news" element={<ProtectedRoute component={ArchivedNews} permission={["news.publish", "news.edit_archived"]} />} />
             <Route path="review-news" element={<ProtectedRoute component={ReviewNews} permission="news.approve" />} />
             <Route path="review/:type/:id" element={<ReviewDetail />} />
             <Route path="review-news/edit-news/:news_id" element={<ProtectedRoute component={CreateNews} permission="news.approve" />} />

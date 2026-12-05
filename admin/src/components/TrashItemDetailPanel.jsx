@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import useTaxonomyNames from "../hooks/useTaxonomyNames";
 import NewsContent from "../utils/BlogContent";
+import { statusOf } from "../lib/newsStatus";
 
 const formatDuration = (sec) => {
   if (!sec) return "";
@@ -353,23 +354,12 @@ const TrashItemDetailPanel = ({ docId, isOpen, onClose }) => {
                 Status & Flags
               </h4>
               <div className="flex flex-wrap gap-2">
+                {/* the status the story had when it was deleted: restoring it from the trash brings it back exactly like this */}
                 <StatusBadge
-                  condition={docData.isPublished}
-                  trueText="Published"
-                  falseText="Unpublished"
-                  trueColor="green"
-                  falseColor="gray"
+                  condition
+                  trueText={statusOf(docData).label}
+                  trueColor={{ success: "green", warning: "yellow", danger: "red", info: "blue", neutral: "gray" }[statusOf(docData).tone]}
                 />
-                {
-                  docData.draft &&
-                  <StatusBadge
-                    condition={docData.draft}
-                    trueText="Draft"
-                    falseText="Final"
-                    trueColor="yellow"
-                    falseColor="green"
-                  />
-                }
                 <StatusBadge
                   condition={docData.isVideo}
                   trueText="Video Content"

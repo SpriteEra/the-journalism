@@ -11,6 +11,8 @@ import { emitLive } from '../sockets/liveSocket.js';
 import { setPublicCache } from '../utils/cache.js';
 import { P } from '../config/permissions.js';
 import { notifyApprovers, notifyAuthor, logApproval, approvedNow, approvalCleared } from '../utils/approval.js';
+import mongoose from 'mongoose';
+import User from '../model/user.model.js';
 
 // permission-based (was: role === 'admin' / trusted). `u` is req.user, the request carries req.can().
 const isAdmin = (u, req) => req.can(P.LIVE_MANAGE_ANY);
@@ -19,6 +21,19 @@ const canPublish = (u, req) => req.can(P.LIVE_PUBLISH);
 const LIST_FIELDS = 'title slug image description status startTime endTime post_time contentUpdatedAt updates.time';
 
 const cleanTags = (v) => [...new Set(parseJSON(v, []).map((s) => String(s?.title ?? s).trim()).filter(Boolean))].slice(0, 30);
+const readCredit = async (req, value, current) => {
+    if (value === undefined) return undefined;
+    const raw = String(value).trim();
+    const next = !raw || raw === 'null' ? null : raw;
+    if (String(next || '') === String(current || '')) return undefined;
+    if (!req.can(P.CREDIT_GIVE)) throw new ErrorHandler(403, `Missing permission: ${P.CREDIT_GIVE}`);
+    if (next === null) return null;
+    if (!mongoose.Types.ObjectId.isValid(next)) throw new ErrorHandler(400, 'credit is not a valid user id');
+    const u = await User.findOne({ _id: next, isDeleted: { $ne: true }, is_blocked: { $ne: true } }).select('_id').lean();
+    if (!u) throw new ErrorHandler(400, 'The credited person was not found');
+    return u._id;
+};
+
 const dateOrUndef = (v) => { if (!v) return undefined; const d = new Date(v); return Number.isNaN(d.getTime()) ? undefined : d; };
 
 const logStack = async (liveId, userId, description) => {
@@ -59,7 +74,8 @@ export const createLiveNews = tryCatch(async (req, res) => {
     const wanted = ['draft', 'scheduled', 'live'].includes(b.status) ? b.status : 'draft';
     const startTime = dateOrUndef(b.startTime);
     if (wanted === 'scheduled' && (!startTime || startTime <= new Date())) throw new ErrorHandler(400, 'Scheduled live news needs a future startTime');
-    const imageIn = await readMediaInput(b, 'imageMedia', 'image');          // media-library image chosen by reference
+    const imageIn = await readMediaInput(b, 'imageMedia', 'image');
+    const credit = await readCredit(req, b.credit);               // NEW
     if (wanted !== 'draft' && !req.files?.image && !b.image && !imageIn?.media) throw new ErrorHandler(400, 'Cover image is required');
     const needApproval = wanted !== 'draft' && !canPublish(req.user, req);
     const status = needApproval ? 'draft' : wanted;
@@ -76,6 +92,7 @@ export const createLiveNews = tryCatch(async (req, res) => {
         title: b.title.trim(), slug, image, ...(imageMedia ? { imageMedia } : {}), imageAlt: b.imageAlt || '', description: b.description || '',
         content: parseJSON(b.content, []),
         tags: cleanTags(b.tags), startTime, author: req.user._id,
+        credit: credit || null,                                    // NEW
         seo: sanitizeSeo(b.seo) || {},
         need_approval: needApproval, requestedStatus: needApproval ? wanted : '',
     });
@@ -105,6 +122,10 @@ export const updateLiveNews = tryCatch(async (req, res) => {
     if (b.endTime !== undefined) { live.endTime = dateOrUndef(b.endTime); changes.push('endTime'); }
     const seo = sanitizeSeo(b.seo);
     if (seo) { live.seo = seo; changes.push('seo'); }
+
+    const credit = await readCredit(req, b.credit, live.credit);   // NEW
+    if (credit !== undefined) { live.credit = credit; changes.push('credit'); }
+
     const imageIn = await readMediaInput(b, 'imageMedia', 'image', { keep: live.imageMedia });
     if (req.files?.image) {
         if (live.image && !live.imageMedia) await deleteImage(live.image);      // a library image's file is shared: never deleted from here
@@ -200,8 +221,9 @@ export const getLiveNewsAdmin = tryCatch(async (req, res) => {
             .sort({ createdAt: -1 })
             .skip((page - 1) * limit)
             .limit(limit)
-            .select(`${LIST_FIELDS} author activity createdAt need_approval requestedStatus rejected_reason rejected_at rejected_by approved_at`)
+            .select(`${LIST_FIELDS} author credit activity createdAt need_approval requestedStatus rejected_reason rejected_at rejected_by approved_at`)
             .populate('author', 'username fullName profile')
+            .populate('credit', 'username fullName profile')
             .populate('approved_by', 'username fullName profile')
             .populate('rejected_by', 'username fullName profile')
             .lean(),
@@ -212,7 +234,11 @@ export const getLiveNewsAdmin = tryCatch(async (req, res) => {
 
 export const getLiveNewsAdminSingle = tryCatch(async (req, res) => {
     const live = await findOwned(req);
-    await live.populate([{ path: 'rejected_by', select: 'username' }, { path: 'approved_by', select: 'username' }]);
+    await live.populate([
+        { path: 'rejected_by', select: 'username' },
+        { path: 'approved_by', select: 'username' },
+        { path: 'credit', select: 'username profile fullName email designation about' },
+    ]);
     res.status(200).json({ success: true, live });
 });
 

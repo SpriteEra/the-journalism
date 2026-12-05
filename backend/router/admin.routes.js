@@ -1,16 +1,20 @@
 import { isAuthenticated, requireAnyPermission, requirePermission } from "../middleware/Authentication.js";
 import { P } from "../config/permissions.js";
 
-import { clearFeatured, createNewsByReporter, searchNewsForLinking, deleteNewsAdmin, getFeaturedAdmin, getNewsAuthors, getNewsByReporter, getSingleNewsReporter, updateNewsByReporter } from "../controller/news.controller.js";
+import {
+    archiveNews, checkNewsSlug, clearFeatured, createNewsByReporter, deleteNewsAdmin, getFeaturedAdmin, getNewsAuthors, getNewsByReporter, getNewsStatusCounts,
+    getNewsStatusLog, getSingleNewsReporter, publishArchivedNews, publishNews, rescheduleNews, searchNewsForLinking, unscheduleNews, updateNewsByReporter,
+    createScheduleNews, getScheduleNews, getScheduleNewsByReporters, publishScheduleNews, deleteScheduleNews, updateScheduledNews,
+} from "../controller/news.controller.js";
 import { approveYtNews, createYtNews, deleteYtNews, getNewsYt, getSingleYtNewsAdmin, pinYtNews, updateYtNews } from "../controller/ytnews.controller.js";
 import { Createnews, Deletenews, getBreakingNewsAdmin, Updatenews } from "../controller/breaking.news.controller.js";
 import { createAdvertisement, deleteAdvertisement, extendExpiryMainAdvertisement, getAdminAdvertisement, getAdminSingleAdvertisement, toggleAdvertisementActive, updateAdvertisement, updateAdvertisementOrder, updateMainExpiredAdvertisement } from "../controller/advertisement.controller.js";
-import { archiveAdminNotification, assignRole, blockUnblockUser, Createuser, getUserDetail, setUserPermissions, deleteAdminNotification, Deleteuser, getAdminNotifications, getAdminNotificationStats, GetUser, getUsers, markAdminNotificationAsRead, markAllAdminNotificationsAsRead, resetPassword, sendOtp, updateTrust, updateUser } from "../controller/admin.controller.js";
-import { createScheduleNews, deleteScheduleNews, getScheduleNews, getScheduleNewsByReporters, publishScheduleNews, updateScheduledNews } from "../controller/schedulenews.controller.js";
+import { promoteGuest, archiveAdminNotification, assignRole, blockUnblockUser, Createuser, getUserDetail, setUserPermissions, deleteAdminNotification, Deleteuser, getAdminNotifications, getAdminNotificationStats, GetUser, getUsers, markAdminNotificationAsRead, markAllAdminNotificationsAsRead, resetPassword, sendOtp, updateTrust, updateUser } from "../controller/admin.controller.js";
 import { approveEventNews, createEventNews, deleteEventNews, getEventNewsByReporter, getSingleEventNews, updateEventNews } from "../controller/event.controller.js";
 import { createPanchang, deletePanchang, getAllPanchang } from "../controller/panchang.controller.js";
 import { getTrashData, getUpdateStack, RestoreTrashedItem, TrashItemDetailViews } from "../controller/trash.controller.js";
 import { addPhoto, approveGalleryNews, createGalleryNews, deleteGalleryNews, deletePhoto, getGalleryNewsByReporter, getGalleryNewsSingleByReporter, publishDraftGalleryNews, updateGalleryNews, updatePhoto } from "../controller/gallerynews.controller.js";
+import { createGuestReporter, searchCreditReporters } from "../controller/credit.controller.js";
 import { approveItem, getReviewCount, getReviewItem, getReviewQueue, rejectItem, resubmitItem } from "../controller/review.controller.js";
 
 
@@ -41,16 +45,26 @@ const anyOf = requireAnyPermission;
 export default adminRoutes;
 
 export async function adminRoutes(app) {
-    // news
-    app.get("/get-news", { onRequest: [auth, anyOf(P.NEWS_VIEW_OWN, P.NEWS_VIEW_ALL)] }, getNewsByReporter);
+    // news (status workflow: DRAFT > PENDING_REVIEW > APPROVED > SCHEDULED | PUBLISHED > ARCHIVED)
+    app.get("/get-news", { onRequest: [auth, anyOf(P.NEWS_VIEW_OWN, P.NEWS_VIEW_ALL)] }, getNewsByReporter);                        // ?status=DRAFT|PENDING_REVIEW|APPROVED|SCHEDULED|PUBLISHED|REJECTED|ARCHIVED
+    app.get("/news-status-counts", { onRequest: [auth, anyOf(P.NEWS_VIEW_OWN, P.NEWS_VIEW_ALL)] }, getNewsStatusCounts);
+    app.get("/news-status-log/:id", { onRequest: [auth, anyOf(P.NEWS_VIEW_OWN, P.NEWS_VIEW_ALL, P.NEWS_UPDATE_OWN)] }, getNewsStatusLog);
+    app.get("/news-slug-check", { onRequest: [auth, anyOf(P.NEWS_CREATE, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY)] }, checkNewsSlug);  // live "is this URL free?"
     app.get("/featured-news", { onRequest: [auth, need(P.NEWS_FEATURE)] }, getFeaturedAdmin);
     app.delete("/featured-news", { onRequest: [auth, need(P.NEWS_FEATURE)] }, clearFeatured);
     app.get("/news-link-search", { onRequest: [auth, requireAnyPermission(P.NEWS_CREATE, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY)] }, searchNewsForLinking);
     app.get("/news-authors", { onRequest: [auth, need(P.NEWS_VIEW_ALL)] }, getNewsAuthors);
-    app.post("/create-news", { onRequest: [auth, need(P.NEWS_CREATE)] }, createNewsByReporter);
-    app.post("/update-news", { onRequest: [auth, anyOf(P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY)] }, updateNewsByReporter);
+    app.post("/create-news", { onRequest: [auth, anyOf(P.NEWS_CREATE, P.NEWS_SCHEDULE)] }, createNewsByReporter);                    // body.intent: draft | publish | schedule
+    app.post("/update-news", { onRequest: [auth, anyOf(P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY)] }, updateNewsByReporter);                // archived news also needs news.edit_archived (checked inside)
     app.get("/get-single-news", { onRequest: [auth, anyOf(P.NEWS_VIEW_OWN, P.NEWS_VIEW_ALL, P.NEWS_UPDATE_OWN)] }, getSingleNewsReporter);
     app.delete('/delete-news/:id', { onRequest: [auth, anyOf(P.NEWS_DELETE_OWN, P.NEWS_DELETE_ANY)] }, deleteNewsAdmin);
+    // workflow actions
+    app.put('/publish-news', { onRequest: [auth, anyOf(P.NEWS_PUBLISH, P.NEWS_APPROVE)] }, publishNews);                              // publish now (admin may back-date, checked inside)
+    app.put('/archive-news/:id', { onRequest: [auth, need(P.NEWS_PUBLISH)] }, archiveNews);                                           // PUBLISHED | SCHEDULED > ARCHIVED
+    app.put('/publish-archived-news/:id', { onRequest: [auth, need(P.NEWS_PUBLISH)] }, publishArchivedNews);                          // ARCHIVED > PUBLISHED, same URL and date
+    app.put('/unschedule-news/:id', { onRequest: [auth, need(P.NEWS_SCHEDULE)] }, unscheduleNews);                                    // SCHEDULED > DRAFT
+    app.put('/reschedule-news/:id', { onRequest: [auth, need(P.NEWS_SCHEDULE)] }, rescheduleNews);
+    // the old "scheduled news" URLs (same handlers underneath, a scheduled story is a News with status SCHEDULED)
     app.get('/get-scheduled-news', { onRequest: [auth, need(P.NEWS_SCHEDULE)] }, getScheduleNews);
     app.post('/create-scheduled-news', { onRequest: [auth, need(P.NEWS_SCHEDULE)] }, createScheduleNews);
     app.post('/update-scheduled-news', { onRequest: [auth, need(P.NEWS_SCHEDULE)] }, updateScheduledNews);
@@ -110,6 +124,10 @@ export async function adminRoutes(app) {
     app.delete('/admin/delete-user', { onRequest: [auth, need(P.USER_DELETE)] }, Deleteuser);
     app.post('/send-otp', { onRequest: [auth, need(P.USER_PASSWORD_RESET)] }, sendOtp);
     app.post('/reset-password', { onRequest: [auth, need(P.USER_PASSWORD_RESET)] }, resetPassword);
+    // credit (byline) + guest reporters
+    app.get('/credit/reporters', { onRequest: [auth, need(P.CREDIT_GIVE)] }, searchCreditReporters);
+    app.post('/credit/guest-reporter', { onRequest: [auth, need(P.GUEST_CREATE)] }, createGuestReporter);       // guest.create only
+    app.patch('/guests/:id/promote', { onRequest: [auth, need(P.USER_CREATE)] }, promoteGuest);                  // same permission that creates reporters
     app.patch('/reporters/:email/trust', { onRequest: [auth, need(P.USER_TRUST)] }, updateTrust);
     // panchang
     app.get('/panchang', { onRequest: [auth, need(P.PANCHANG_MANAGE)] }, getAllPanchang);

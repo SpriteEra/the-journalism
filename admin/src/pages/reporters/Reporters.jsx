@@ -1,7 +1,7 @@
 import { addDays, istDay, istEndOfDay } from "../../lib/time";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Ban, IdCard, KeyRound, ListChecks, MoreHorizontal, Pencil, ShieldCheck, Trash2, Unlock, UserPlus, Users, RefreshCw } from "lucide-react";
+import { Ban, IdCard, KeyRound, ListChecks, MoreHorizontal, Pencil, ShieldCheck, Trash2, Unlock, UserCheck, UserPlus, UserRound, Users, RefreshCw } from "lucide-react";
 import httpClient from "../../api/httpClient";
 import usePermission from "../../hooks/usePermission";
 import { useApiMutation, usePermissionCatalog, useRoles, useUserDetail, useUsers } from "../../hooks/admin";
@@ -11,6 +11,8 @@ import {
   PageHeader, Pagination, SearchInput, Select, Skeleton, StatusBadge, Switch,
 } from "../../components/ui";
 import PasswordResetReporter from "./PasswordResetReporter";
+import GuestFormModal from "../../components/credit/GuestFormModal";
+import PromoteGuestModal from "../../components/credit/PromoteGuestModal";
 import RowMenu from "../../components/common/RowMenu";
 import cn from "../../lib/cn";
 
@@ -126,7 +128,7 @@ function PermissionOverrides({ user, roles, onClose }) {
 export default function Reporters() {
   const { can, user: me } = usePermission();
   const navigate = useNavigate();
-  const [params, setParams] = useState({ page: 1, limit: 10, search: "", role: "all", status: "all" });
+  const [params, setParams] = useState({ page: 1, limit: 10, search: "", role: "all", status: "all", accountType: "staff" });
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState(null);       // { type, user }
   const { data, isLoading, isFetching, error, refetch } = useUsers(params);
@@ -141,12 +143,14 @@ export default function Reporters() {
   // shared by the desktop table (actions column) and the mobile card (top-right corner)
   const rowMenu = (u) => {
     const self = u._id === me?.id;
+    const guest = u.accountType === "guest";
     return (
       <Menu trigger={<IconButton label="Actions" size="icon-sm"><MoreHorizontal className="size-4.5" /></IconButton>} width="w-56">
         <MenuItem as={Link} to={`/dashboard/reporters/${u._id}`} icon={IdCard}>View profile</MenuItem>
         {can("user.update") && <MenuItem as={Link} to={`/dashboard/reporters/${u._id}/edit`} icon={Pencil}>Edit profile</MenuItem>}
-        {can("user.permissions") && !self && u.role !== "admin" && <MenuItem icon={ListChecks} onClick={() => setDialog({ type: "perms", user: u })}>Permissions</MenuItem>}
-        {can("user.password.reset") && <MenuItem icon={KeyRound} onClick={() => setDialog({ type: "password", user: u })}>Reset password</MenuItem>}
+        {guest && can("user.create") && <MenuItem icon={UserCheck} onClick={() => setDialog({ type: "promote", user: u })}>Promote to reporter…</MenuItem>}
+        {!guest && can("user.permissions") && !self && u.role !== "admin" && <MenuItem icon={ListChecks} onClick={() => setDialog({ type: "perms", user: u })}>Permissions</MenuItem>}
+        {!guest && can("user.password.reset") && <MenuItem icon={KeyRound} onClick={() => setDialog({ type: "password", user: u })}>Reset password</MenuItem>}
         {can("user.block") && !self && (u.is_blocked ? <MenuItem icon={Unlock} onClick={() => unblock.mutate(u)}>Unblock</MenuItem> : <MenuItem icon={Ban} onClick={() => setDialog({ type: "block", user: u })}>Block…</MenuItem>)}
         {can("user.delete") && !self && <><MenuSeparator /><MenuItem icon={Trash2} tone="danger" onClick={() => setDialog({ type: "delete", user: u })}>Delete</MenuItem></>}
       </Menu>
@@ -161,11 +165,11 @@ export default function Reporters() {
           <div className="min-w-0 flex-1">
             <Link to={`/dashboard/reporters/${u._id}`} className="block truncate font-medium text-fg hover:text-primary">{u.fullName || u.username}</Link>
             <p className="truncate text-xs text-fg-subtle">@{u.username}</p>
-            <p className="truncate text-xs text-fg-subtle">{u.email}</p>
+            {u.accountType === "guest" ? <p className="truncate text-xs text-fg-subtle">Guest · cannot sign in</p> : <p className="truncate text-xs text-fg-subtle">{u.email}</p>}
 
             {/* phones only: role + status + joined date under the name */}
             <div className="mt-2 flex flex-wrap items-center gap-1.5 md:hidden">
-              <Badge tone={u.role === "admin" ? "accent" : "primary"} size="sm" className="capitalize">{u.role}</Badge>
+              {u.accountType === "guest" ? <Badge tone="neutral" size="sm">Guest</Badge> : <Badge tone={u.role === "admin" ? "accent" : "primary"} size="sm" className="capitalize">{u.role}</Badge>}
               {u.is_blocked ? <StatusBadge status="blocked" /> : <StatusBadge status="active" />}
               <span className="text-[11px] text-fg-subtle">Joined {fmtDate(u.createdAt)}</span>
             </div>
@@ -176,8 +180,8 @@ export default function Reporters() {
         </div>
       ),
     },
-    { key: "role", header: "Role", hideOnMobile: true, cell: (u) => <Badge tone={u.role === "admin" ? "accent" : "primary"} className="capitalize">{u.role}</Badge> },
-    { key: "publishing", header: "Publishing", cell: (u) => (u.role === "admin" ? <span className="text-xs text-fg-subtle">Always</span> : can("user.trust") && u._id !== me?.id ? <Switch checked={u.trusted} onChange={() => trust.mutate(u)} label={undefined} className="w-fit" /> : <Badge tone={u.trusted ? "success" : "neutral"} size="sm">{u.trusted ? "Auto-publish" : "Needs review"}</Badge>) },
+    { key: "role", header: "Role", hideOnMobile: true, cell: (u) => (u.accountType === "guest" ? <Badge tone="neutral">Guest</Badge> : <Badge tone={u.role === "admin" ? "accent" : "primary"} className="capitalize">{u.role}</Badge>) },
+    { key: "publishing", header: "Publishing", cell: (u) => (u.accountType === "guest" ? <span className="text-xs text-fg-subtle">—</span> : u.role === "admin" ? <span className="text-xs text-fg-subtle">Always</span> : can("user.trust") && u._id !== me?.id ? <Switch checked={u.trusted} onChange={() => trust.mutate(u)} label={undefined} className="w-fit" /> : <Badge tone={u.trusted ? "success" : "neutral"} size="sm">{u.trusted ? "Auto-publish" : "Needs review"}</Badge>) },
     { key: "status", header: "Status", hideOnMobile: true, cell: (u) => (u.is_blocked ? <div><StatusBadge status="blocked" />{u.blockedUntil && <p className="mt-0.5 text-[11px] text-fg-subtle">until {fmtDate(u.blockedUntil)}</p>}</div> : <StatusBadge status="active" />) },
     { key: "joined", header: "Joined", hideOnMobile: true, cell: (u) => <span className="text-xs">{fmtDate(u.createdAt)}</span> },
     { key: "actions", header: "", align: "right", hideOnMobile: true, cell: (u) => rowMenu(u) },
@@ -187,7 +191,7 @@ export default function Reporters() {
     <>
       <PageHeader
         title="Reporters"
-        description="Everyone who can sign in to the panel. Roles decide what they can do; permissions can be fine-tuned per person."
+        description="Team members sign in to the panel; roles decide what they can do. Guests can only be credited on stories and cannot sign in."
         actions={
           <>
             <Button variant="outline" onClick={() => refetch()} disabled={isFetching} aria-label="Reload" title="Reload" className="!px-2.5">
@@ -196,6 +200,7 @@ export default function Reporters() {
             {/* md and up: normal buttons */}
             <div className="hidden items-center gap-2 md:flex">
               {can("role.view") && <Button as={Link} to="/dashboard/roles" variant="outline" leftIcon={ShieldCheck}>Roles</Button>}
+              {can("guest.create") && <Button variant="outline" leftIcon={UserRound} onClick={() => setDialog({ type: "guest" })}>Add guest</Button>}
               {can("user.create") && <Button as={Link} to="/dashboard/reporters/new" leftIcon={UserPlus}>Add member</Button>}
             </div>
 
@@ -207,6 +212,7 @@ export default function Reporters() {
                 label="Actions"
                 items={[
                   { label: "Add member", icon: UserPlus, hidden: !can("user.create"), onClick: () => navigate("/dashboard/reporters/new") },
+                  { label: "Add guest", icon: UserRound, hidden: !can("guest.create"), onClick: () => setDialog({ type: "guest" }) },
                   { label: "Roles", icon: ShieldCheck, hidden: !can("role.view"), onClick: () => navigate("/dashboard/roles") },
                 ]}
               />
@@ -221,6 +227,7 @@ export default function Reporters() {
             <SearchInput value={search} onChange={(v) => { setSearch(v); if (!v) patch({ search: "" }); }} placeholder="Search name, username or email (Enter)" />
           </form>
           <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+            <div className="sm:w-44"><Select size="sm" aria-label="People" value={params.accountType} onChange={(e) => patch({ accountType: e.target.value })} options={[{ value: "staff", label: "Team members" }, { value: "guest", label: "Guests" }, { value: "all", label: "Everyone" }]} /></div>
             <div className="sm:w-44"><Select size="sm" aria-label="Role" value={params.role} onChange={(e) => patch({ role: e.target.value })} options={[{ value: "all", label: "All roles" }, ...roleOptions(roles)]} /></div>
             <div className="sm:w-40"><Select size="sm" aria-label="Status" value={params.status} onChange={(e) => patch({ status: e.target.value })} options={[{ value: "all", label: "Any status" }, { value: "active", label: "Active" }, { value: "blocked", label: `Blocked${data?.blockedTotal ? ` (${data.blockedTotal})` : ""}` }]} /></div>
           </div>
@@ -235,6 +242,8 @@ export default function Reporters() {
       </Card>
 
       {(dialog?.type === "create" || dialog?.type === "edit") && <UserForm user={dialog.user} roles={roles} onClose={close} />}
+      {dialog?.type === "guest" && <GuestFormModal onClose={close} />}
+      {dialog?.type === "promote" && <PromoteGuestModal user={dialog.user} onClose={close} />}
       {dialog?.type === "block" && <BlockDialog user={dialog.user} onClose={close} />}
       {dialog?.type === "perms" && <PermissionOverrides user={dialog.user} roles={roles} onClose={close} />}
       {dialog?.type === "password" && <Modal open onClose={close} size="sm" title={`Reset password · ${dialog.user.username}`}><PasswordResetReporter user={dialog.user} setPasswordResetUser={close} /></Modal>}

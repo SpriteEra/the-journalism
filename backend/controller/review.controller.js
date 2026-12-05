@@ -14,7 +14,8 @@ import { assertPermission } from '../middleware/Authentication.js';
 import { notifyApprovers, notifyAuthor, logStack } from '../utils/approval.js';
 import { applyStatus } from './live.news.controller.js';
 import { PUBLIC_Q } from '../utils/publicQuery.js';
-import { setReadsLive } from '../utils/readLive.js';          // analytics (optional, only if ReadHour has the `live` flag)
+import { setReadsLive } from '../utils/readLive.js';
+import { afterLive, approveStory, rejectStory, resubmitStory } from '../service/newsWorkflow.js';   // News: status workflow (newsStatus.js)          // analytics (optional, only if ReadHour has the `live` flag)
 
 const ytThumb = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 const COMMON = 'author createdAt updatedAt need_approval approved_by approved_at rejected_reason rejected_at update_stack';
@@ -130,6 +131,18 @@ export const approveItem = tryCatch(async (req, res) => {
     if (isOwner(req, doc)) throw new ErrorHandler(403, 'You cannot approve your own item. Ask another approver');
     if (!doc.need_approval) throw new ErrorHandler(400, 'Nothing to approve here');
 
+    if (req.params.type === 'news') {
+        // PENDING_REVIEW -> APPROVED -> SCHEDULED (the author chose a future time) | PUBLISHED. body.hold = true keeps it APPROVED for later.
+        const hold = req.body?.hold === true || req.body?.hold === 'true';
+        const news = await approveStory({ id: doc._id, req, hold, note: String(req.body?.note || '').trim().slice(0, 300) });
+        if (news.status === 'PUBLISHED') afterLive(news, { actor: req.user });
+        setReadsLive('news', news.news_id, news.status === 'PUBLISHED').catch(console.error);
+        const msg = news.status === 'SCHEDULED' ? 'News approved and scheduled' : news.status === 'APPROVED' ? 'News approved, waiting to be published' : 'News approved';
+        res.status(200).json({ success: true, message: msg, status: news.status, approved_at: news.approved_at, publishAt: news.publishAt || null });
+        notifyAuthor(req, doc, { label: src.label, title: doc.title, link: pageLink('news', src, doc) });
+        return;
+    }
+
     const firstTime = !doc.post_time;
     Object.assign(doc, { need_approval: false, approved_by: req.user._id, approved_at: new Date(), rejected_reason: '', rejected_by: null, rejected_at: null });
     src.apply(doc);
@@ -155,6 +168,18 @@ export const rejectItem = tryCatch(async (req, res) => {
 
     const doc = await loadDoc(req, src);
     if (!doc.need_approval) throw new ErrorHandler(400, 'Nothing to reject here');
+
+    if (req.params.type === 'news') {
+        await rejectStory({ id: doc._id, req, reason });                                 // PENDING_REVIEW -> REJECTED
+        setReadsLive('news', doc.news_id, false).catch(console.error);
+        res.status(200).json({ success: true, message: `${src.label} sent back to the author`, status: 'REJECTED' });
+        if (!isOwner(req, doc)) {
+            NotificationService.sendNewsNotification({ title: doc.title, updatedBy: req.user.username }, 'newsUpdated', {
+                targetIds: [doc.author], title: `${src.label} rejected`, body: `"${doc.title}" was rejected: ${reason}`, link: pageLink('news', src, doc),
+            }).catch((err) => console.error('Reject notification failed:', err));
+        }
+        return;
+    }
 
     Object.assign(doc, {
         need_approval: false, approved_by: null, approved_at: null,
@@ -188,6 +213,12 @@ export const resubmitItem = tryCatch(async (req, res) => {
     if (!isOwner(req, doc) && !req.can(src.manage) && !req.can(src.perm)) throw new ErrorHandler(403, 'Only the author can apply again');
     if (doc.need_approval || !doc.rejected_at) throw new ErrorHandler(400, 'Only a rejected item can be sent for approval again');
     const note = String(req.body?.note || '').trim().slice(0, 300);
+    if (req.params.type === 'news') {
+        await resubmitStory({ id: doc._id, req, note });                                 // REJECTED -> PENDING_REVIEW
+        res.status(200).json({ success: true, message: 'Sent for approval again', status: 'PENDING_REVIEW' });
+        notifyApprovers(req, { perms: [src.perm], label: src.label, title: doc.title, link: pageLink('news', src, doc) });
+        return;
+    }
     Object.assign(doc, { need_approval: true, rejected_reason: '', rejected_by: null, rejected_at: null });
     if (doc.schema.path('draft')) doc.draft = false;
     await doc.save();                                               // normal validation: an incomplete item must be fixed first

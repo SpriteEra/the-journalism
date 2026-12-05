@@ -3,14 +3,6 @@ import ErrorHandler from '../utils/errorHandler.js';
 import { cachedMeta, clearCache, setPrivateCache } from '../utils/cache.js';
 import * as L from '../service/analytics.live.service.js';
 
-/**
- *   GET /admin/analytics/live/summary?window=24h|today&type=all|news,yt,...
- *   GET /admin/analytics/live/content?window=&type=&page=1&limit=20&sort=reads|rising
- *   GET /admin/analytics/live/breakdown?window=&type=&dimension=category|state|reporter|type&page=1&limit=20
- *
- * Cached 30 s fresh + 60 s stale-while-revalidate. The key carries the current hour bucket, so a new
- * hour (or the IST midnight rollover) never serves the old window. ?refresh=true needs analytics.refresh.
- */
 const TTL = 30;
 const STALE = 60;
 const MAX_LIMIT = 100;

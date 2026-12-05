@@ -1,6 +1,5 @@
 import Tag, { cleanTagTitle, tagKey } from '../model/tag.model.js';
 import News from '../model/news.models.js';
-import ScheduleNews from '../model/scheduleNews.model.js';
 import tryCatch from '../utils/asyncFunction.js';
 import ErrorHandler from '../utils/errorHandler.js';
 import { cached, clearCache, setPublicCache, setPrivateCache } from '../utils/cache.js';
@@ -216,7 +215,6 @@ export const deleteTagAdmin = tryCatch(async (req, res) => {
     if (used && !detach) throw new ErrorHandler(409, `${used} news use this tag. Merge it into another tag, or call again with ?detach=true to remove it from them`);
     if (used) {
         await News.updateMany({ tags: tag._id }, { $pull: { tags: tag._id } });
-        await ScheduleNews.updateMany({ tags: tag._id }, { $pull: { tags: tag._id } });
     }
     tag.isDeleted = true; tag.isActive = false; tag.isFeatured = false; tag.updatedBy = req.user._id;
     await tag.save({ validateBeforeSave: false });
@@ -233,7 +231,7 @@ export const mergeTagAdmin = tryCatch(async (req, res) => {
 
     const s = source._id; const t = target._id;
     const move = [{ $set: { tags: { $setUnion: [{ $filter: { input: '$tags', cond: { $ne: ['$$this', s] } } }, [t]] } } }];
-    const [news, scheduled] = await Promise.all([News.updateMany({ tags: s }, move), ScheduleNews.updateMany({ tags: s }, move)]);
+    const news = await News.updateMany({ tags: s }, move);       // scheduled stories are News too
 
     // the target keeps the old title + aliases as aliases, so typing the old name still finds it
     target.aliases = [...(target.aliases || []), source.title, ...(source.aliases || [])];
@@ -243,5 +241,5 @@ export const mergeTagAdmin = tryCatch(async (req, res) => {
     await source.save({ validateBeforeSave: false });
 
     invalidateTags(); onNewsChanged();
-    res.status(200).json({ success: true, message: `"${source.title}" merged into "${target.title}"`, movedNews: news.modifiedCount, movedScheduled: scheduled.modifiedCount, target });
+    res.status(200).json({ success: true, message: `"${source.title}" merged into "${target.title}"`, movedNews: news.modifiedCount, target });
 });

@@ -9,7 +9,6 @@ import UpdateStack from "../model/updatedstack.model.js";
 import { NotificationService } from "../service/NotificationService.js";
 import Trash from "../model/trash.model.js";
 import moment from "moment-timezone";
-import ScheduleNews from "../model/scheduleNews.model.js";
 import mongoose from "mongoose";
 import Category from "../model/category.model.js";
 import State from "../model/state.model.js";
@@ -30,10 +29,15 @@ import { makeNewsSlug, newsPath, parsePrimaryInput, pickPrimary } from "../utils
 import HomeSection from "../model/homesection.model.js";
 import { resolveFilter } from "./homesection.controller.js";
 import { attachPrimaryName } from "../utils/primaryRoutes.js";
-import { approvalCleared, approvedNow, notifyApprovers } from "../utils/approval.js";
+import { notifyApprovers } from "../utils/approval.js";
+import { NEWS_STATUS, decideStatus, logEntry } from "../utils/newsStatus.js";
+import {
+    abilities, afterLive, assertUrlEditable, ensureSlugFree, hasBeenPublished, hasWhen, isAdmin, normalizeSlug,
+    publishStoryNow, resolveWhen, transitionNews,
+} from "../service/newsWorkflow.js";
 
 const PUBLIC_Q = { draft: false, isPublished: true, isDeleted: false };
-const CARD_FIELDS = 'news_id slug primaryRoute.slug title description location post_time banner isVideo -_id author';
+const CARD_FIELDS = 'news_id slug primaryRoute.slug title description location post_time banner isVideo -_id author credit';
 
 /** One story -> the card shape the website uses */
 const toCard = (n) => ({
@@ -46,6 +50,7 @@ const toCard = (n) => ({
     location: n.location || '',
     publishedAt: n.post_time,
     author: n.author,
+    credit: n.credit,
 });
 
 
@@ -63,6 +68,16 @@ const parseBodyJSON = (raw, label, fallback) => {
 };
 const cleanStrings = (list) => [...new Set((Array.isArray(list) ? list : []).map((t) => String(t ?? '').trim()).filter(Boolean))];
 const contentBlocks = (content) => (Array.isArray(content) ? content[0]?.blocks : content?.blocks);
+
+/** credit = a user id. undefined = not sent (leave as is), null = remove the credit. Only a real user can be credited. */
+const resolveCredit = async (raw) => {
+    if (raw === undefined) return undefined;
+    const id = String(raw ?? '').trim();
+    if (!id || id === 'null') return null;
+    if (!mongoose.Types.ObjectId.isValid(id)) throw new ErrorHandler(400, 'credit is not a valid user');
+    if (!(await User.exists({ _id: id, isDeleted: { $ne: true } }))) throw new ErrorHandler(404, 'The credited user was not found');
+    return id;
+};
 
 /** Query-string arrays can arrive as `state`, `state[]` or "a,b". */
 const queryList = (q, key) => pick(q, key, `${key}[]`);
@@ -170,12 +185,15 @@ export const getNewses = tryCatch(async (req, res) => {
     const query = { ...PUBLIC_Q, ...filter };
     if (body.location) query.location = String(body.location).trim().toLowerCase();
 
+    const BYLINE_FIELDS = 'fullName about designation profile profileUrl username';
+
     const [rows, total] = await Promise.all([
         News.find(query)
             .sort({ post_time: -1 })
             .skip((page - 1) * limit)
             .limit(limit)
-            .populate('author', 'fullName about designation profile profileUrl username')
+            .populate('author', BYLINE_FIELDS)
+            .populate('credit', BYLINE_FIELDS)            // the credited reporter / guest reporter
             .select(CARD_FIELDS)
             .lean(),
         body.iscount ? News.countDocuments(query) : Promise.resolve(undefined),
@@ -353,11 +371,11 @@ export const getGoogleNewsXMLData = tryCatch(async (req, res, next) => {
         const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
 
         const news = await News.find({
-            draft: false, isPublished: true, isDeleted: false,
-            createdAt: { $gte: twoDaysAgo },
+            isPublished: true, isDeleted: false,
+            post_time: { $gte: twoDaysAgo },                       // the publish date (index pub_time), not the day it was written
         })
-            .sort({ createdAt: -1 })
-            .select('news_id title createdAt updatedAt contentUpdatedAt -_id')
+            .sort({ post_time: -1 })
+            .select('news_id title post_time createdAt updatedAt contentUpdatedAt -_id')
             .limit(1000)
             .exec();
 
@@ -369,6 +387,10 @@ export const getGoogleNewsXMLData = tryCatch(async (req, res, next) => {
 
 
 // ═══════════════════════════ admin / reporter side ═══════════════════════════
+//
+// Status is the single source of truth (see utils/newsStatus.js). A save is: parse -> decideStatus() -> validate -> write.
+// Everything that moves a story between statuses on its own (archive, publish now, unschedule, approve ...) goes through
+// service/newsWorkflow.js transitionNews(), which is atomic and logged.
 
 /** Everything a create / update request needs, parsed + validated once. */
 const readNewsBody = (b) => ({
@@ -394,11 +416,99 @@ const stackPush = (id, userId, description) => id && UpdateStack.updateOne(
     { $push: { updates: { updatedBy: userId, updatedByModel: 'User', updatedAt: new Date(), description } } },
 ).catch(() => { });
 
+/** Names of every active role that can approve news (used to notify the right people). */
+const approverRoles = () => rolesWithPermission(P.NEWS_APPROVE);
+
+/** two people saved the same story: the second one gets a clear 409 instead of overwriting the first */
+const saveNews = async (news, opts) => {
+    try { return await news.save(opts); } catch (e) {
+        if (e.name === 'VersionError') throw new ErrorHandler(409, 'Someone else changed this story while you were editing. Reload it and apply your changes again');
+        throw e;
+    }
+};
+
+// ───────────────────────── what does the person want? ─────────────────────────
+const INTENTS = { draft: 'draft', save_draft: 'draft', publish: 'publish', submit: 'publish', schedule: 'schedule', save: 'save' };
+
+/**
+ * Preferred: send `intent: "draft" | "publish" | "schedule" | "save"`.
+ * An older form that only sends `draft` / `post_time` still works:
+ *   draft=true -> draft        publish date sent -> schedule
+ *   a draft / rejected story saved with draft=false -> publish (or submit for review)
+ *   anything else -> save (keep the status; a scheduled story is never published by a plain save)
+ */
+const readIntent = (b, cur) => {
+    const raw = String(b.intent ?? b.action ?? '').trim().toLowerCase();
+    if (raw) {
+        if (!INTENTS[raw]) throw new ErrorHandler(400, 'intent must be draft, publish, schedule or save');
+        return INTENTS[raw];
+    }
+    if (toBool(b.draft)) return 'draft';
+    if (hasWhen(b)) return 'schedule';
+    if (!cur || cur.status === 'DRAFT' || cur.status === 'REJECTED') return 'publish';
+    return 'save';
+};
+
+const initialLog = (by, d) => {
+    const log = [logEntry({ action: 'CREATED', to: 'DRAFT', by })];
+    if (d.to !== 'DRAFT') log.push(logEntry({ action: d.action, from: 'DRAFT', to: d.to, by, note: d.note || '', metadata: d.publishAt ? { publishAt: d.publishAt, ...(d.backdated ? { backdated: true } : {}) } : {} }));
+    return log;
+};
+
+/** sets everything a status change needs on the document (the hook derives the legacy flags and post_time) and returns the log entries */
+const applyDecision = (news, d, { req, now }) => {
+    const from = news.status; const to = d.to; const by = req.user._id;
+    const entries = [];
+    const clearApproval = () => Object.assign(news, { approved_by: null, approved_at: null, rejected_reason: '', rejected_by: null, rejected_at: null });
+    const approving = from === 'PENDING_REVIEW' && (to === 'PUBLISHED' || to === 'SCHEDULED');
+
+    if (to !== from) news.status = to;
+    if (to === 'PUBLISHED' && from !== 'PUBLISHED') {
+        news.publishAt = d.publishAt || news.publishAt || now;              // archive -> publish keeps the original date
+        if (!news.firstPublishedAt) news.firstPublishedAt = now;            // from now on the URL is locked
+        Object.assign(news, { archivedAt: undefined, archivedBy: undefined, archiveReason: '' });
+    }
+    if (to === 'SCHEDULED' && d.publishAt) news.publishAt = d.publishAt;
+    if (to === 'PENDING_REVIEW' && d.publishAt) news.publishAt = d.publishAt;
+    if (to === 'DRAFT') news.publishAt = undefined;
+
+    if (approving) Object.assign(news, { approved_by: by, approved_at: now, rejected_reason: '', rejected_by: null, rejected_at: null });
+    else if (to === 'DRAFT' || (to === 'PENDING_REVIEW' && from !== 'PENDING_REVIEW') || (to === 'PUBLISHED' && from !== 'ARCHIVED')) clearApproval();
+
+    const meta = d.publishAt ? { publishAt: d.publishAt, ...(d.backdated ? { backdated: true } : {}) } : {};
+    if (approving) {
+        entries.push(logEntry({ action: 'APPROVED', from: 'PENDING_REVIEW', to: 'APPROVED', by }));
+        entries.push(logEntry({ action: to, from: 'APPROVED', to, by, note: d.note || '', metadata: meta }));
+    } else if (to !== from) {
+        entries.push(logEntry({ action: d.action, from, to, by, note: d.note || '', metadata: meta }));
+    } else if (to === 'SCHEDULED' && d.publishAt && +d.publishAt !== +(news.publishAt || 0)) {
+        entries.push(logEntry({ action: 'SCHEDULE_UPDATED', from, to, by, metadata: meta }));
+    }
+    return entries;
+};
+
+const describeStatus = (d, from, req) => {
+    const at = d.publishAt ? moment(d.publishAt).tz('Asia/Kolkata').format('DD MMM YYYY, hh:mm A') : '';
+    if (d.to === 'PUBLISHED' && from === 'ARCHIVED') return 'Published again from the archive';
+    if (d.to === 'PUBLISHED' && from === 'PENDING_REVIEW') return `News Approved By ${req.user.username}`;
+    if (d.to === 'PUBLISHED') return d.backdated ? `Published with a past date (${at}) by an admin` : 'Published';
+    if (d.to === 'SCHEDULED') return from === 'SCHEDULED' ? `Rescheduled for ${at}` : `Scheduled for ${at}`;
+    if (d.to === 'PENDING_REVIEW') return 'Submitted for approval';
+    if (d.to === 'DRAFT') return from === 'SCHEDULED' ? 'Unscheduled, moved back to draft' : 'Moved back to draft';
+    return '';
+};
+
+/** the page a reporter needs to decide whether the URL boxes are still editable */
+const urlInfo = (n) => ({ urlLocked: hasBeenPublished(n) });
+
+// ───────────────────────── create ─────────────────────────
 export const createNewsByReporter = tryCatch(async (req, res) => {
-    assertPermission(req, P.NEWS_CREATE);
     const b = req.body || {};
+    const intent = readIntent(b, null);
+    if (!(req.can(P.NEWS_CREATE) || (intent === 'schedule' && req.can(P.NEWS_SCHEDULE)))) throw new ErrorHandler(403, `Missing permission: ${P.NEWS_CREATE}`);
+    if (intent === 'schedule') assertPermission(req, P.NEWS_SCHEDULE);
+
     const authorId = req.user._id;
-    const draft = toBool(b.draft);
     const isVideo = toBool(b.isVideo);
     const sendNotification = toBool(b.sendNotification);
     const { title, description, content, aiGeneratedTags, location, keywords } = readNewsBody(b);
@@ -407,8 +517,14 @@ export const createNewsByReporter = tryCatch(async (req, res) => {
     const featureReq = parseFeatured(b.featured);
     const relatedIds = parseRelatedIds(b.relatedNews);
     const layout = ['standard', 'wide', 'immersive'].includes(b.layout) ? b.layout : undefined;
+    const creditId = await resolveCredit(b.credit);         // optional byline: a real user, or nothing
     const bannerFile = req.files?.banner;
     const imageIn = await readMediaInput(b, 'bannerMedia', 'banner');     // media-library image chosen by reference
+
+    // what will this save end in? (draft / review / scheduled / published) - decided before anything is validated or uploaded
+    const when = intent === 'schedule' ? resolveWhen(req, b) : null;
+    const decision = decideStatus({ current: null, intent, can: abilities(req), when });
+    const draft = decision.to === 'DRAFT';
 
     if (!title) throw new ErrorHandler(400, `You must provide a title to ${draft ? 'save' : 'publish'} a news`);
     if (title.length > 300) throw new ErrorHandler(400, 'Title cannot exceed 300 characters');
@@ -422,19 +538,18 @@ export const createNewsByReporter = tryCatch(async (req, res) => {
         stateIds: tax.state,
     });
     if (!draft && !primaryRoute) throw new ErrorHandler(400, 'Choose a category, sub-category or state for the story URL');
-    if (!draft && !primaryRoute) throw new ErrorHandler(400, 'Choose a category or a state for the story URL');
     if (!draft) assertPublishable({ description, content, tags: tagItems, hasBanner: Boolean(bannerFile || imageIn?.media), isVideo, video: b.video });
 
-    const canPublish = req.can(P.NEWS_PUBLISH);
-    const publishVal = !draft && canPublish;
-    const needApproval = !draft && !canPublish;
-
-    // featured story: only a published story can be featured; needs news.feature and (if one is live) the editor's confirmation
+    // featured story: only a story that goes live now can be featured; needs news.feature and (if one is live) the editor's confirmation
     let featured;
     if (featureReq?.enabled) {
-        if (!publishVal) throw new ErrorHandler(400, 'Only a published story can be featured. Publish it directly, or feature it after approval.');
+        if (decision.to !== 'PUBLISHED') throw new ErrorHandler(400, 'Only a published story can be featured. Publish it directly, or feature it after it is live.');
         featured = await prepareFeature(req, featureReq, null);
     }
+
+    // the URL: typed by the reporter (checked), else made from the title. Free to change until the story is published.
+    let slug;
+    if (b.slug !== undefined && String(b.slug).trim()) { slug = await normalizeSlug(b.slug); await ensureSlugFree(slug); } else slug = await makeNewsSlug(title);
 
     let banner = ''; let bannerMedia;
     if (bannerFile) {
@@ -445,45 +560,50 @@ export const createNewsByReporter = tryCatch(async (req, res) => {
     // existing tags are looked up (id / slug / title / alias); unknown titles are created when the caller has tag.create
     const tg = await resolveNewsTags(tagItems.map((i) => i.id ?? i.text), { canCreate: req.can(P.TOPIC_CREATE), userId: authorId, requireTag: !draft });
     const news_id = `${await makeSlug(title)}-${getCurrentDate()}-${generateNanoId()}`;
+    const now = new Date();
+    const live = decision.to === 'PUBLISHED';
+
     const news = new News({
         title, description, content: content ?? [], tags: tg.ids, keywords: keywords ?? { hi: [], en: [] }, aiGeneratedTags: aiGeneratedTags ?? [], banner, ...(bannerMedia ? { bannerMedia } : {}), location: location ?? '',
         category: tax.category, subCategory: tax.subCategory, state: tax.state, district: tax.district,
-        draft, news_id, is_literature: toBool(b.is_literature), author: authorId, ref_reporter: b.ref_reporter || '',
-        imageRef: b.imageRef || '', isVideo, video: b.video || '', isPublished: publishVal, need_approval: needApproval,
-        contentUpdatedAt: new Date(), ...(seo ? { seo } : {}), ...(layout ? { design: { layout } } : {}), ...(featured ? { featured } : {}),
-        slug: await makeNewsSlug(title), ...(primaryRoute ? { primaryRoute } : {}), relatedNews: await resolveRelated(relatedIds, null),
+        news_id, is_literature: toBool(b.is_literature), author: authorId, ref_reporter: b.ref_reporter || '',
+        ...(creditId ? { credit: creditId } : {}),
+        imageRef: b.imageRef || '', isVideo, video: b.video || '', sendNotification,
+        contentUpdatedAt: now, ...(seo ? { seo } : {}), ...(layout ? { design: { layout } } : {}), ...(featured ? { featured } : {}),
+        slug, ...(primaryRoute ? { primaryRoute } : {}), relatedNews: await resolveRelated(relatedIds, null),
+        status: decision.to,                                                   // the hook derives draft / isPublished / need_approval / post_time from it
+        ...(live ? { publishAt: decision.publishAt || now, firstPublishedAt: now } : decision.publishAt ? { publishAt: decision.publishAt } : {}),
+        statusLog: initialLog(authorId, decision),
     });
-    if (publishVal) news.post_time = new Date();
 
     const updateStack = new UpdateStack({
         relatedId: news._id, type: 'News',
-        updates: [{ updatedBy: authorId, updatedByModel: 'User', updatedAt: new Date(), description: `News ${draft ? 'saved as Draft' : needApproval ? 'submitted for Approval' : 'Published'}` }],
+        updates: [{ updatedBy: authorId, updatedByModel: 'User', updatedAt: now, description: `News ${draft ? 'saved as Draft' : decision.to === 'PENDING_REVIEW' ? 'submitted for Approval' : decision.to === 'SCHEDULED' ? 'Scheduled' : 'Published'}` }],
     });
     news.update_stack = updateStack._id;
-    await news.save();               // schema validation (category rule, limits, duplicates) runs here
+    await saveNews(news);               // schema validation (category rule, limits, duplicates) runs here
     await updateStack.save();
     if (featured) await unfeatureOthers(news._id);
     onNewsChanged();
 
+    const pending = decision.to === 'PENDING_REVIEW';
     res.status(200).json({
-        success: true,
-        pending: needApproval,
-        message: needApproval ? 'Sent for approval. It will be published once an authorized person approves it.' : draft ? 'Draft saved' : 'News Created Successfully',
-        news_id, status: draft ? 'draft' : needApproval ? 'pending-approval' : 'published',
+        success: true, pending,
+        message: pending ? 'Sent for approval. It will go live once an authorized person approves it.'
+            : draft ? 'Draft saved' : decision.to === 'SCHEDULED' ? 'News scheduled successfully' : 'News Created Successfully',
+        news_id, slug: news.slug, path: newsPath(news), status: news.status, publishAt: news.publishAt || null,
     });
 
     if (!draft) {
         (async () => {
             try {
-                if (needApproval) {
+                if (pending) {
                     notifyApprovers(req, { perms: [P.NEWS_APPROVE], label: 'News', title: news.title, link: `/dashboard/review/news/${news.news_id}` });
-                } else {
+                } else if (live) {
                     NotificationService.sendNewsNotification({ title: news.title, author: req.user?.username }, 'newsAdded', {
                         body: `"${news.title}" Published`, link: `/dashboard/news/${news._id}`, title: 'New News Added',
                         targetRole: await approverRoles(), excludeIds: [req.user._id],
                     });
-                }
-                if (publishVal) {
                     await User.updateOne({ _id: authorId }, { $inc: { 'account_info.total_news': 1 } });
                     if (sendNotification) await sendNewsNotification(news);
                 }
@@ -492,13 +612,10 @@ export const createNewsByReporter = tryCatch(async (req, res) => {
     }
 });
 
-/** Names of every active role that can approve news (used to notify the right people). */
-const approverRoles = () => rolesWithPermission(P.NEWS_APPROVE);
-
+// ───────────────────────── update ─────────────────────────
 export const updateNewsByReporter = tryCatch(async (req, res) => {
     const b = req.body || {};
     const actorId = req.user._id;
-    const isDraft = toBool(b.draft);
     const videoFlag = toBool(b.isVideo);
     const shouldNotify = toBool(b.sendNotification);
     const { title, description, content, aiGeneratedTags, location, keywords } = readNewsBody(b);
@@ -508,19 +625,32 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     const relatedIds = parseRelatedIds(b.relatedNews);
     const layoutIn = ['standard', 'wide', 'immersive'].includes(b.layout) ? b.layout : undefined;
     const bannerFile = req.files?.banner;
-    const news = await News.findOne({ news_id: b.id });
+    const news = await News.findOne({ news_id: b.id }).select('+statusLog');
     if (!news || news.isDeleted) return res.status(404).json({ success: false, message: 'News not Found' });
     const imageIn = await readMediaInput(b, 'bannerMedia', 'banner', { keep: news.bannerMedia });
+    const cur = news.status;
 
     // ── who may touch this record ──
     assertOwnOrAny(req, news.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY, "You don't have permission to update this news");
-    const canPublish = req.can(P.NEWS_PUBLISH);
-    const canApprove = req.can(P.NEWS_APPROVE);
-    if (!canPublish && !news.draft && !req.can(P.NEWS_UPDATE_ANY)) {
+    if (cur === 'ARCHIVED') assertPermission(req, P.NEWS_EDIT_ARCHIVED);           // archived news: edit-only, and only with its own permission
+    const can = abilities(req, news);
+    if (cur !== 'ARCHIVED' && !can.publish && !req.can(P.NEWS_UPDATE_ANY) && !['DRAFT', 'REJECTED'].includes(cur)) {
         throw new ErrorHandler(403, "You don't have permission to update this news");
     }
 
-    if (!title) throw new ErrorHandler(400, `You must provide a title to ${isDraft ? 'save' : 'publish'} a news`);
+    // ── what does this save end in? ──
+    let intent = readIntent(b, news);
+    if (intent === 'schedule') assertPermission(req, P.NEWS_SCHEDULE);
+    let when = intent === 'schedule' ? resolveWhen(req, b) : null;
+    const graceMs = 60_000;
+    if (cur === 'PENDING_REVIEW' && intent === 'publish' && !when && news.publishAt && +news.publishAt > Date.now() + graceMs) {
+        intent = 'schedule'; when = { mode: 'FUTURE', publishAt: news.publishAt };   // approving a story the reporter scheduled: keep their time
+    }
+    if (cur === 'SCHEDULED' && when?.mode === 'FUTURE' && +when.publishAt === +news.publishAt) { intent = 'save'; when = null; }   // same time sent again: just a save
+    const decision = decideStatus({ current: cur, intent, can, when });
+    const strict = !['DRAFT', 'REJECTED'].includes(decision.to);                    // everything that is, or will become, public must be complete
+
+    if (!title) throw new ErrorHandler(400, `You must provide a title to ${strict ? 'publish' : 'save'} a news`);
     if (title.length > 300) throw new ErrorHandler(400, 'Title cannot exceed 300 characters');
 
     // ── taxonomy: only re-validated when the request touches it; untouched parts are validated against what is stored ──
@@ -529,24 +659,31 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     if (touchesTaxonomy) {
         const stored = { category: news.category, subCategory: news.subCategory, state: news.state, district: news.district };
         const input = {}; for (const k of Object.keys(stored)) input[k] = b[k] !== undefined ? b[k] : stored[k];
-        tax = await resolveNewsTaxonomy(input, { requireCategory: false, requireRoute: !isDraft, existing: stored });
+        tax = await resolveNewsTaxonomy(input, { requireCategory: false, requireRoute: strict, existing: stored });
     }
     const finalCategory = tax ? tax.category : news.category;
     const finalSubCategory = tax ? tax.subCategory : news.subCategory;
     const finalState = tax ? tax.state : news.state;
-    if (!isDraft && !(finalCategory?.length || finalState?.length)) throw new ErrorHandler(400, 'Choose at least a category or a state -it forms the first part of the story URL');
-    // primary section of the URL: the editor's choice, else keep the stored one while it is still selected, else the default
+    if (strict && !(finalCategory?.length || finalState?.length)) throw new ErrorHandler(400, 'Choose at least a category or a state -it forms the first part of the story URL');
+
+    // ── the URL: free until the first publish, locked afterwards ──
+    const urlLocked = hasBeenPublished(news);
     const primaryIn = parsePrimaryInput(b.primaryRoute);
-    const keepStored = news.primaryRoute?.ref && !primaryIn ? { kind: news.primaryRoute.kind, id: String(news.primaryRoute.ref) } : undefined;
     let primaryNext = null;
-    try {
-        primaryNext = await pickPrimary({ input: primaryIn || keepStored, categoryIds: finalCategory, subCategoryIds: finalSubCategory, stateIds: finalState });
-    } catch (e) {
-        if (primaryIn) throw e;
-        primaryNext = await pickPrimary({ categoryIds: finalCategory, subCategoryIds: finalSubCategory, stateIds: finalState });
+    if (urlLocked) {
+        // the section in the URL never follows the categories again, even if the editor removes that category from the story
+        if (primaryIn && String(primaryIn.id) !== String(news.primaryRoute?.ref)) assertUrlEditable(news);
+    } else {
+        const keepStored = news.primaryRoute?.ref && !primaryIn ? { kind: news.primaryRoute.kind, id: String(news.primaryRoute.ref) } : undefined;
+        try {
+            primaryNext = await pickPrimary({ input: primaryIn || keepStored, categoryIds: finalCategory, subCategoryIds: finalSubCategory, stateIds: finalState });
+        } catch (e) {
+            if (primaryIn) throw e;
+            primaryNext = await pickPrimary({ categoryIds: finalCategory, subCategoryIds: finalSubCategory, stateIds: finalState });
+        }
     }
 
-    if (!isDraft) {
+    if (strict) {
         assertPublishable({
             description: description ?? news.description, content: content ?? news.content, tags: tagItems ?? news.tags,
             hasBanner: Boolean(bannerFile || imageIn?.media || (!imageIn?.clear && (b.banner || news.banner))), isVideo: videoFlag, video: b.video !== undefined ? b.video : news.video,
@@ -559,7 +696,7 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     if (description !== undefined && description !== news.description) { updateData.description = description; changes.push('Description updated'); }
     if (content !== undefined && JSON.stringify(contentBlocks(content)) !== JSON.stringify(contentBlocks(news.content))) { updateData.content = content; changes.push('Content updated'); }
     if (tagItems) {
-        const tg = await resolveNewsTags(tagItems.map((i) => i.id ?? i.text), { canCreate: req.can(P.TOPIC_CREATE), userId: actorId, existing: news.tags, requireTag: !isDraft });
+        const tg = await resolveNewsTags(tagItems.map((i) => i.id ?? i.text), { canCreate: req.can(P.TOPIC_CREATE), userId: actorId, existing: news.tags, requireTag: strict });
         if (!sameIds(tg.ids, news.tags)) { updateData.tags = tg.ids; changes.push(`Tags updated (${tg.docs.map((d) => d.title).join(', ')})`); }
     }
     if (keywords && !sameKeywords(keywords, news.keywords)) { updateData.keywords = keywords; changes.push(`Keywords updated (${keywords.hi.length} Hindi, ${keywords.en.length} English)`); }
@@ -571,18 +708,38 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
         if (!sameIds(tax.district, news.district)) { updateData.district = tax.district; changes.push('District updated'); }
     }
     if (primaryNext && (String(primaryNext.ref) !== String(news.primaryRoute?.ref) || primaryNext.slug !== news.primaryRoute?.slug)) { updateData.primaryRoute = primaryNext; changes.push(`URL section set to ${primaryNext.slug}`); }
-    if (!news.slug) { updateData.slug = await makeNewsSlug(title); changes.push('Story slug created'); }    // stories published before slugs existed
+
+    // slug: typed by the reporter, or rebuilt from the new title on request, or created for very old stories - never after the first publish
+    if (b.slug !== undefined && String(b.slug).trim()) {
+        const wanted = await normalizeSlug(b.slug);
+        if (wanted !== news.slug) {
+            assertUrlEditable(news);
+            await ensureSlugFree(wanted, news._id);
+            updateData.slug = wanted; changes.push(`URL changed from "${news.slug || ''}" to "${wanted}"`);
+        }
+    } else if (!news.slug || (toBool(b.regenerateSlug) && !urlLocked && title !== news.title)) {
+        if (news.slug) assertUrlEditable(news);
+        updateData.slug = await makeNewsSlug(title); changes.push(news.slug ? 'URL rebuilt from the new title' : 'Story slug created');
+    }
+
     if (location !== undefined && location !== news.location) { updateData.location = location; changes.push('Location updated'); }
     if (b.ref_reporter !== undefined && b.ref_reporter !== news.ref_reporter) { updateData.ref_reporter = b.ref_reporter; changes.push('Reporter updated'); }
+    // credit: undefined = not sent (unchanged), null = remove the credit, an id = credit that user
+    const creditIn = await resolveCredit(b.credit);
+    if (creditIn !== undefined && String(creditIn ?? '') !== String(news.credit ?? '')) {
+        updateData.credit = creditIn;
+        changes.push(creditIn ? 'Credit set' : 'Credit removed');
+    }
     if (b.imageRef !== undefined && b.imageRef !== news.imageRef) { updateData.imageRef = b.imageRef; changes.push('ImageRef updated'); }
     if (layoutIn && layoutIn !== (news.design?.layout || 'standard')) { updateData['design.layout'] = layoutIn; changes.push(`Layout set to ${layoutIn}`); }
+    if (b.sendNotification !== undefined && shouldNotify !== Boolean(news.sendNotification)) { updateData.sendNotification = shouldNotify; changes.push(`Push notification ${shouldNotify ? 'on' : 'off'}`); }
     if (relatedIds !== undefined) {
         const nextRelated = await resolveRelated(relatedIds, news.news_id);
         if (JSON.stringify(nextRelated.map(String)) !== JSON.stringify((news.relatedNews || []).map(String))) { updateData.relatedNews = nextRelated; changes.push(`Related stories updated (${nextRelated.length})`); }
     }
     let featureNow = false;
     if (featureReq?.enabled) {
-        if (isDraft || !(news.isPublished || canPublish)) throw new ErrorHandler(400, 'Only a published story can be featured');
+        if (decision.to !== 'PUBLISHED') throw new ErrorHandler(400, 'Only a published story can be featured');
         updateData.featured = await prepareFeature(req, featureReq, news._id);
         featureNow = true; changes.push(`Featured until ${featureReq.until.toISOString()}`);
     } else if (featureReq && news.featured?.isFeatured) {
@@ -594,20 +751,12 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     if (b.is_literature !== undefined && toBool(b.is_literature) !== news.is_literature) { updateData.is_literature = toBool(b.is_literature); changes.push(`Literature status changed to ${toBool(b.is_literature) ? 'Yes' : 'No'}`); }
     if (b.video !== undefined && b.video !== news.video) { updateData.video = b.video; changes.push('Video updated'); }
 
-    // ── draft / approval / publish state machine ──
+    // ── status ──
     const now = new Date();
-    if (isDraft) {
-        if (!news.draft) { Object.assign(updateData, { draft: true, isPublished: false, need_approval: false }, approvalCleared); changes.push('Moved back to draft'); }
-    } else if (news.need_approval) {
-        if (canApprove) {
-            Object.assign(updateData, { draft: false, need_approval: false, isPublished: true, post_time: news.post_time || now }, approvedNow(req));
-            changes.push(`News Approved By ${req.user.username}`);     // the stack now names the approver
-        } else if (news.draft) { updateData.draft = false; }
-    } else if (news.draft || !news.post_time) {
-        updateData.draft = false;
-        if (canPublish) { Object.assign(updateData, { isPublished: true, need_approval: false, post_time: news.post_time || now }, approvalCleared); changes.push('Published'); }
-        else { Object.assign(updateData, { isPublished: false, need_approval: true }, approvalCleared); changes.push('Submitted for approval'); }
-    }
+    const statusChanged = decision.to !== cur;
+    const scheduleMoved = decision.to === 'SCHEDULED' && decision.publishAt && +decision.publishAt !== +(news.publishAt || 0);
+    if (statusChanged || scheduleMoved) { const s = describeStatus(decision, cur, req); if (s) changes.push(s); }
+
     let uploadedBanner = null;
     if (bannerFile) {
         try { uploadedBanner = await uploadImage(bannerFile.data, bannerFile.name, 'news'); }
@@ -621,27 +770,34 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
         if (news.banner || news.bannerMedia) { updateData.banner = ''; updateData.bannerMedia = undefined; changes.push('Banner image removed'); }
     } else if (b.banner !== undefined && b.banner !== news.banner) { updateData.banner = b.banner; updateData.bannerMedia = undefined; changes.push('Banner image updated'); }
 
-    if (Object.keys(updateData).length === 0) return res.status(200).json({ success: true, message: 'No changes detected', news });
+    if (Object.keys(updateData).length === 0 && !statusChanged && !scheduleMoved) return res.status(200).json({ success: true, message: 'No changes detected', news });
 
     updateData.contentUpdatedAt = now;
     updateData.updatedBy = actorId;
     const oldBanner = news.banner;
     const oldBannerMedia = news.bannerMedia;                                 // a library image's file is shared: never deleted from here
-    const becameLive = updateData.isPublished === true && !news.post_time;    // first time this news goes live
+    const becameLive = decision.to === 'PUBLISHED' && cur !== 'PUBLISHED';
+    const firstLive = becameLive && !news.firstPublishedAt;
+
     // full document validation (category rule etc.) -assign + save instead of findOneAndUpdate so hooks run
     news.set(updateData);
-    await news.save();
+    const entries = (statusChanged || scheduleMoved) ? applyDecision(news, decision, { req, now }) : [];
+    if (!statusChanged && changes.length && !scheduleMoved) entries.push(logEntry({ action: decision.action === 'UPDATED' ? 'UPDATED' : decision.action, from: cur, to: cur, by: actorId, note: changes.join(', ') }));
+    for (const e of entries) news.statusLog.push(e);
+    await saveNews(news);
     if (featureNow) await unfeatureOthers(news._id);
     if (uploadedBanner && oldBanner && !oldBannerMedia) deleteImage(oldBanner).catch(() => { });   // old image goes only after the new save succeeded
 
     await stackPush(news.update_stack, actorId, changes.join(', '));
     onNewsChanged();
 
-    const submitted = changes.includes('Submitted for approval');
+    const submitted = decision.to === 'PENDING_REVIEW' && cur !== 'PENDING_REVIEW';
+    const out = news.toObject(); delete out.statusLog;
     res.status(200).json({
-        success: true, submitted,
-        message: submitted ? 'Sent for approval. It will be published once an authorized person approves it.' : 'News updated successfully',
-        news, changes,
+        success: true, submitted, status: news.status, publishAt: news.publishAt || null, path: newsPath(news),
+        message: submitted ? 'Sent for approval. It will go live once an authorized person approves it.'
+            : decision.to === 'SCHEDULED' && (statusChanged || scheduleMoved) ? 'News scheduled successfully' : 'News updated successfully',
+        news: out, changes,
     });
 
     (async () => {
@@ -649,7 +805,7 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
             const approved = changes.some((c) => c.startsWith('News Approved By'));
             if (becameLive) {
                 await User.updateOne({ _id: news.author }, { $inc: { 'account_info.total_news': 1 } });
-                if (shouldNotify) await sendNewsNotification(news);
+                if (firstLive && (shouldNotify || news.sendNotification)) await sendNewsNotification(news);
             }
             if (!actorId.equals(news.author)) {
                 await NotificationService.sendNewsNotification(
@@ -660,7 +816,7 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
                         link: `/dashboard/news/${news.news_id}`,
                     });
             }
-            if (changes.includes('Submitted for approval')) {
+            if (submitted) {
                 notifyApprovers(req, { perms: [P.NEWS_APPROVE], label: 'News', title: news.title, link: `/dashboard/review/news/${news.news_id}` });
             } else {
                 await NotificationService.sendNewsNotification(
@@ -671,11 +827,103 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     })();
 });
 
+// ───────────────────────── status actions ─────────────────────────
+const findForAction = async (news_id) => {
+    const news = await News.findOne({ news_id }).select('_id news_id title author status isDeleted').lean();
+    if (!news || news.isDeleted) throw new ErrorHandler(404, 'News not found');
+    return news;
+};
+
+/** PUT /publish-news   { news_id, publishAt?|post_time?, backdate? }  publish now: a draft, an approved story, a scheduled one (earlier than planned) or an archived one */
+export const publishNews = tryCatch(async (req, res) => {
+    const b = req.body || {};
+    const found = await findForAction(b.news_id || b.id);
+    assertOwnOrAny(req, found.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY, 'You can only publish your own news');
+    // an optional date is only meaningful for an admin back-dating the story; everybody else always publishes "now"
+    const when = hasWhen(b) ? resolveWhen(req, b) : null;
+    if (when && when.mode === 'FUTURE') throw new ErrorHandler(400, 'To publish later, schedule the story instead');
+    const news = await publishStoryNow({ id: found._id, req, at: when?.mode === 'BACKDATED' ? when.publishAt : null, note: String(b.note || '') });
+    afterLive(news, { actor: req.user });
+    res.status(200).json({ success: true, message: 'News published successfully', news_id: news.news_id, status: news.status, publishAt: news.publishAt, path: newsPath(news) });
+    if (String(news.author) !== String(req.user._id)) {
+        NotificationService.sendNewsNotification({ updatedBy: req.user.username, title: news.title }, 'newsUpdated', {
+            targetIds: [news.author], title: 'News Published', body: `"${news.title}" was published by ${req.user.username}`, link: `/dashboard/news/${news.news_id}`,
+        }).catch(() => { });
+    }
+});
+
+/** PUT /archive-news/:id   { reason? }   PUBLISHED or SCHEDULED -> ARCHIVED. From here on the story is edit-only. */
+export const archiveNews = tryCatch(async (req, res) => {
+    assertPermission(req, P.NEWS_PUBLISH);
+    const found = await findForAction(req.params.id);
+    assertOwnOrAny(req, found.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY, 'You can only archive your own news');
+    const reason = String(req.body?.reason || '').trim().slice(0, 300);
+    const news = await transitionNews({ id: found._id, to: 'ARCHIVED', action: 'ARCHIVED', by: req.user, note: reason, set: { archiveReason: reason } });
+    res.status(200).json({ success: true, message: 'News archived. It is hidden from the site and can only be edited or published again.', status: news.status });
+});
+
+/** PUT /publish-archived-news/:id   ARCHIVED -> PUBLISHED at the SAME url and the SAME publish date */
+export const publishArchivedNews = tryCatch(async (req, res) => {
+    assertPermission(req, P.NEWS_PUBLISH);
+    const found = await findForAction(req.params.id);
+    if (found.status !== 'ARCHIVED') throw new ErrorHandler(400, 'Only archived news can be published from the archive');
+    assertOwnOrAny(req, found.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY, 'You can only publish your own news');
+    const news = await publishStoryNow({ id: found._id, req, note: String(req.body?.note || '') });
+    afterLive(news, { actor: req.user });
+    res.status(200).json({ success: true, message: 'News is live again at the same URL', status: news.status, path: newsPath(news), publishAt: news.publishAt });
+});
+
+/** PUT /unschedule-news/:id   SCHEDULED -> DRAFT */
+export const unscheduleNews = tryCatch(async (req, res) => {
+    assertPermission(req, P.NEWS_SCHEDULE);
+    const found = await findForAction(req.params.id);
+    assertOwnOrAny(req, found.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY, 'You can only change your own scheduled news');
+    if (found.status !== 'SCHEDULED') throw new ErrorHandler(400, 'This story is not scheduled');
+    const news = await transitionNews({ id: found._id, to: 'DRAFT', action: 'UNSCHEDULED', by: req.user, note: String(req.body?.note || '') });
+    res.status(200).json({ success: true, message: 'Schedule removed. The story is a draft again.', status: news.status });
+});
+
+/** PUT /reschedule-news/:id   { publishAt | post_time, backdate? }   change the time of a scheduled story */
+export const rescheduleNews = tryCatch(async (req, res) => {
+    assertPermission(req, P.NEWS_SCHEDULE);
+    const found = await findForAction(req.params.id);
+    assertOwnOrAny(req, found.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY, 'You can only change your own scheduled news');
+    if (!['SCHEDULED', 'PENDING_REVIEW'].includes(found.status)) throw new ErrorHandler(400, 'Only a scheduled story can be rescheduled');
+    const when = resolveWhen(req, req.body || {});
+    const decision = decideStatus({ current: found.status, intent: 'schedule', can: abilities(req, found), when });
+    if (decision.to === 'PUBLISHED') {                        // "now" or an admin's past date: go live
+        const news = await publishStoryNow({ id: found._id, req, at: decision.backdated ? decision.publishAt : null });
+        afterLive(news, { actor: req.user });
+        return res.status(200).json({ success: true, message: 'News published', status: news.status, publishAt: news.publishAt });
+    }
+    const news = await transitionNews({ id: found._id, to: decision.to, action: decision.action, by: req.user, publishAt: decision.publishAt, note: decision.note || '', metadata: { publishAt: decision.publishAt } });
+    res.status(200).json({ success: true, message: 'Schedule updated', status: news.status, publishAt: news.publishAt });
+});
+
+// ───────────────────────── lists ─────────────────────────
+const STATUS_SET = new Set(NEWS_STATUS);
+
+/** ?status=PUBLISHED | PUBLISHED,ARCHIVED   (older screens: ?draft=true, ?need_approval=true) */
+const statusFilter = (q, seeAll) => {
+    const raw = pick(q, 'status', 'status[]');
+    if (raw) {
+        const list = (Array.isArray(raw) ? raw : String(raw).split(',')).map((s) => String(s).trim().toUpperCase()).filter(Boolean);
+        if (list.length === 1 && list[0] === 'PUBLISHED') return ['PUBLISHED'];
+        const bad = list.filter((s) => !STATUS_SET.has(s));
+        if (bad.length) throw new ErrorHandler(400, `Unknown status: ${bad.join(', ')}`);
+        return list;
+    }
+    if (q.draft === 'true') return ['DRAFT', 'REJECTED'];
+    if (seeAll && q.need_approval === 'true') return ['PENDING_REVIEW'];
+    return seeAll ? ['PUBLISHED'] : ['PUBLISHED', 'PENDING_REVIEW'];      // same as before: a reporter sees published + waiting stories together
+};
+
 /**
  * Dashboard list.
- *  - news.view.all  : every reporter's news (+ approval queue with ?need_approval=true, ?author=<id>)
+ *  - news.view.all  : every reporter's news (?author=<id>)
  *  - news.view.own  : only the caller's own news
- * Filters: draft, category, subCategory, state, district (id or slug, arrays ok), location, createdAt, search, page, limit
+ * Filters: status (one or several), category, subCategory, state, district (id or slug, arrays ok), location, createdAt, from, to, search, page, limit
+ * `from` / `to` are IST days: they filter the PUBLISH date for the scheduled list and the creation date for every other list.
  */
 export const getNewsByReporter = tryCatch(async (req, res) => {
     const seeAll = req.can(P.NEWS_VIEW_ALL);
@@ -683,6 +931,8 @@ export const getNewsByReporter = tryCatch(async (req, res) => {
     const q = req.query;
     const page = clampInt(q.page, 1, 1, 100000);
     const limit = clampInt(q.limit, 10, 1, 100);
+    const statuses = statusFilter(q, seeAll);
+    const scheduledList = statuses.length === 1 && statuses[0] === 'SCHEDULED';
 
     const { filter, empty } = await buildTaxonomyFilter({
         category: queryList(q, 'category'), subCategory: queryList(q, 'subCategory'), state: queryList(q, 'state'), district: queryList(q, 'district'),
@@ -690,19 +940,16 @@ export const getNewsByReporter = tryCatch(async (req, res) => {
     });
     if (empty) return res.status(200).json({ news: [], total: 0 });
 
-    const query = { isDeleted: false, draft: q.draft === 'true', ...filter };
+    const query = { isDeleted: false, status: statuses.length === 1 ? statuses[0] : { $in: statuses }, ...filter };
     if (!seeAll) query.author = req.user._id;
-    else {
-        query.need_approval = q.need_approval === 'true';
-        if (q.author && mongoose.Types.ObjectId.isValid(q.author)) query.author = q.author;
-    }
+    else if (q.author && mongoose.Types.ObjectId.isValid(q.author)) query.author = q.author;
     if (q.location) query.location = String(q.location).trim().toLowerCase();
     if (q.createdAt) {
         const d = moment.tz(q.createdAt, 'Asia/Kolkata');
         if (!d.isValid()) throw new ErrorHandler(400, 'createdAt is not a valid date');
         query.post_time = { $gte: d.clone().startOf('day').toDate(), $lte: d.clone().endOf('day').toDate() };
     }
-    // date range (IST days, inclusive): ?from=YYYY-MM-DD&to=YYYY-MM-DD  -on the day the story was written (createdAt)
+    // date range (IST days, inclusive): ?from=YYYY-MM-DD&to=YYYY-MM-DD
     if (q.from || q.to) {
         const day = /^\d{4}-\d{2}-\d{2}$/;
         if ((q.from && !day.test(q.from)) || (q.to && !day.test(q.to))) throw new ErrorHandler(400, 'from / to must look like YYYY-MM-DD');
@@ -710,9 +957,8 @@ export const getNewsByReporter = tryCatch(async (req, res) => {
         if (q.from) range.$gte = moment.tz(q.from, 'Asia/Kolkata').startOf('day').toDate();
         if (q.to) range.$lte = moment.tz(q.to, 'Asia/Kolkata').endOf('day').toDate();
         if (range.$gte && range.$lte && range.$gte > range.$lte) throw new ErrorHandler(400, '`from` must be before `to`');
-        query.createdAt = range;
+        query[scheduledList ? 'publishAt' : 'createdAt'] = range;
     }
-    if (q.status === 'published') Object.assign(query, { isPublished: true });
     if (q.search) {
         const rx = new RegExp(escapeRegex(String(q.search).trim().slice(0, 100)), 'i');
         const tax = await findTaxonomyByName(rx);
@@ -725,34 +971,48 @@ export const getNewsByReporter = tryCatch(async (req, res) => {
         query.$and = [...(query.$and || []), { $or: or }];
     }
 
-    // only the fields the list shows (no content / seo / video blobs)
-    const [news, total] = await Promise.all([
+    // only the fields the list shows (no content / seo / video blobs); the scheduled list is in publishing order
+    const [rows, total] = await Promise.all([
         News.find(query)
             .populate('author', 'username fullName email profile')
+            .populate('credit', 'username fullName profile')                       // who the story is credited to (byline), null when none
             .populate('approved_by', 'username email')
             .populate('rejected_by', 'username')
+            .populate('archivedBy', 'username')
             .populate('category', 'name slug -_id').populate('subCategory', 'name slug -_id')
             .populate('state', 'state displayName slug -_id').populate('district', 'district displayName slug -_id')
             .populate('tags', 'title slug -_id')
-            .skip((page - 1) * limit).limit(limit).sort({ createdAt: -1 })
-            .select('news_id slug primaryRoute.slug title description draft banner createdAt activity isPublished update_stack need_approval approved_by approved_at rejected_reason rejected_by rejected_at post_time category subCategory state district tags keywords author -_id').lean(),
+            .skip((page - 1) * limit).limit(limit).sort(scheduledList ? { publishAt: 1, _id: 1 } : { createdAt: -1, _id: -1 })
+            .select('news_id slug primaryRoute.slug title description status banner createdAt activity update_stack approved_by approved_at rejected_reason rejected_by rejected_at post_time publishAt firstPublishedAt archivedAt archivedBy archiveReason sendNotification category subCategory state district tags keywords author credit -_id').lean(),
         News.countDocuments(query),
     ]);
-    return res.status(200).json({ news, total, page, limit });
+    return res.status(200).json({ news: rows.map((r) => ({ ...r, ...urlInfo(r) })), total, page, limit });
+});
+
+/** GET /admin/news-status-counts  -the numbers on the dashboard tabs (own news, or everybody's with news.view.all). Cached 20s, cleared by any news change. */
+export const getNewsStatusCounts = tryCatch(async (req, res) => {
+    const seeAll = req.can(P.NEWS_VIEW_ALL);
+    if (!seeAll && !req.can(P.NEWS_VIEW_OWN)) throw new ErrorHandler(403, `Missing permission: ${P.NEWS_VIEW_OWN}`);
+    const scope = seeAll ? 'all' : String(req.user._id);
+    const counts = await cached(`analytics:news-status:${scope}`, 20, async () => {
+        const rows = await News.aggregate([
+            { $match: { isDeleted: false, ...(seeAll ? {} : { author: req.user._id }) } },
+            { $group: { _id: '$status', n: { $sum: 1 } } },
+        ]);
+        const out = Object.fromEntries(NEWS_STATUS.map((s) => [s, 0]));
+        for (const r of rows) if (r._id) out[r._id] = r.n;
+        return out;
+    });
+    res.set('Cache-Control', 'private, max-age=10');
+    return res.status(200).json({ success: true, counts });
 });
 
 /** GET /admin/news-authors -people who wrote news (for the "Created by" filter). Needs news.view.all. */
 export const getNewsAuthors = tryCatch(async (req, res) => {
     const q = req.query;
-    // same slice the list page shows: published (default), drafts, or the approval queue
-    const match = {
-        isDeleted: false,
-        draft: q.draft === 'true',
-        need_approval: q.need_approval === 'true',
-    };
-
+    const statuses = statusFilter(q, true);
     const rows = await News.aggregate([
-        { $match: match },
+        { $match: { isDeleted: false, status: { $in: statuses } } },
         { $group: { _id: '$author', total: { $sum: 1 } } },
         { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'u' } },
         { $unwind: '$u' },
@@ -792,15 +1052,98 @@ export const searchNewsForLinking = tryCatch(async (req, res) => {
 export const getSingleNewsReporter = tryCatch(async (req, res) => {
     const news = await News.findOne({ news_id: req.query.news_id })
         .populate('author', 'username profile fullName email designation about _id')
+        .populate('credit', 'username profile fullName email designation about _id')   // byline person (null when none)
         .populate('updatedBy', 'username fullName _id')
         .populate('approved_by', 'username fullName _id')
-        .populate({ path: 'relatedNews', select: 'news_id title banner -_id' })
-        .populate(TAXONOMY_POPULATE);
+        .populate('rejected_by', 'username fullName _id')            // NEW: the page shows "Rejected by @user"
+        .populate('archivedBy', 'username fullName _id')
+        .populate('featured.setBy', 'username fullName _id')         // NEW: the page shows "set by @user" on Featured
+        .populate({
+            path: 'relatedNews',
+            match: { ...PUBLIC_Q },        // NEW: only live stories, so no broken rows
+            select: 'news_id title banner publishAt firstPublishedAt createdAt -_id',   // NEW: dates for the "Read also" rows
+        })
+        .populate(TAXONOMY_POPULATE)
+        .lean();
 
     if (!news || news.isDeleted) throw new ErrorHandler(404, 'News not found');
+
+
     const own = String(news.author?._id) === String(req.user._id);
     if (!(req.can(P.NEWS_VIEW_ALL) || (own && (req.can(P.NEWS_VIEW_OWN) || req.can(P.NEWS_UPDATE_OWN))))) throw new ErrorHandler(403, 'You cannot view this news');
-    return res.status(200).json({ news });
+
+    return res.status(200).json({
+        news: {
+            ...news, ...urlInfo(news), path: newsPath(news),
+            // what THIS person may do with it right now: the UI shows / hides buttons from this
+            actions: storyActions(req, news, own),
+        },
+    });
+});
+
+/** what the caller may do with a story in its current status (UI buttons) */
+const storyActions = (req, n, own) => {
+    const can = (k) => req.can(k);
+    const mine = own || can(P.NEWS_UPDATE_ANY);
+    const editOwnOrAny = (own && can(P.NEWS_UPDATE_OWN)) || can(P.NEWS_UPDATE_ANY);
+    return {
+        edit: n.status === 'ARCHIVED' ? editOwnOrAny && can(P.NEWS_EDIT_ARCHIVED) : editOwnOrAny,
+        editUrl: editOwnOrAny && !hasBeenPublished(n),
+        publish: can(P.NEWS_PUBLISH) && ['DRAFT', 'PENDING_REVIEW', 'APPROVED', 'SCHEDULED', 'ARCHIVED'].includes(n.status),
+        schedule: can(P.NEWS_SCHEDULE) && ['DRAFT', 'SCHEDULED', 'APPROVED', 'REJECTED'].includes(n.status),
+        unschedule: can(P.NEWS_SCHEDULE) && mine && n.status === 'SCHEDULED',
+        archive: can(P.NEWS_PUBLISH) && mine && ['PUBLISHED', 'SCHEDULED'].includes(n.status),
+        approve: can(P.NEWS_APPROVE) && !own && n.status === 'PENDING_REVIEW',
+        backdate: isAdmin(req),                              // past publish dates: admin only
+    };
+};
+
+/**
+ * GET /admin/news-status-log/:id  -who moved the story through which status (newest last, max 100).
+ * A story written before the workflow existed has an empty log: then the steps are REBUILT from the story's own dates and users
+ * (created, approved, rejected, published, archived) and the answer says `derived: true` so the panel can tell the editor.
+ */
+export const getNewsStatusLog = tryCatch(async (req, res) => {
+    const news = await News.findOne({ news_id: req.params.id })
+        .select('statusLog news_id author status isDeleted createdAt publishAt post_time firstPublishedAt approved_by approved_at rejected_by rejected_at rejected_reason archivedAt archivedBy archiveReason')
+        .populate('statusLog.performedBy', 'username fullName profile')
+        .populate('author', 'username fullName')
+        .populate('approved_by', 'username fullName')
+        .populate('rejected_by', 'username fullName')
+        .populate('archivedBy', 'username fullName')
+        .lean();
+    if (!news || news.isDeleted) throw new ErrorHandler(404, 'News not found');
+    const own = String(news.author?._id ?? news.author) === String(req.user._id);
+    if (!(req.can(P.NEWS_VIEW_ALL) || (own && (req.can(P.NEWS_VIEW_OWN) || req.can(P.NEWS_UPDATE_OWN))))) throw new ErrorHandler(403, 'You cannot view this news');
+
+    if (news.statusLog?.length) return res.status(200).json({ success: true, status: news.status, derived: false, log: news.statusLog });
+
+    const step = (action, from, to, at, by, note = '') => at && ({ action, fromStatus: from, toStatus: to, performedBy: by || null, performedByType: 'USER', performedAt: at, note, metadata: {} });
+    const liveAt = news.firstPublishedAt || (['PUBLISHED', 'ARCHIVED'].includes(news.status) ? (news.publishAt || news.post_time) : null);
+    const derived = [
+        step('CREATED', null, 'DRAFT', news.createdAt, news.author),
+        step('APPROVED', 'PENDING_REVIEW', 'APPROVED', news.approved_at, news.approved_by),
+        step('REJECTED', 'PENDING_REVIEW', 'REJECTED', news.rejected_at, news.rejected_by, news.rejected_reason || ''),
+        step('PUBLISHED', null, 'PUBLISHED', liveAt, news.approved_by || news.author),
+        step('ARCHIVED', 'PUBLISHED', 'ARCHIVED', news.archivedAt, news.archivedBy, news.archiveReason || ''),
+        news.status === 'SCHEDULED' ? step('SCHEDULED', 'DRAFT', 'SCHEDULED', news.publishAt, news.author) : null,
+    ].filter(Boolean).sort((a, b) => new Date(a.performedAt) - new Date(b.performedAt));
+    return res.status(200).json({ success: true, status: news.status, derived: true, log: derived });
+});
+
+/** GET /admin/news-slug-check?slug=&news_id=  -live "is this URL free?" while the reporter types. Never says "free" for a locked story. */
+export const checkNewsSlug = tryCatch(async (req, res) => {
+    if (!req.can(P.NEWS_CREATE) && !req.can(P.NEWS_UPDATE_OWN) && !req.can(P.NEWS_UPDATE_ANY)) throw new ErrorHandler(403, 'You cannot write news');
+    let current = null;
+    if (req.query.news_id) {
+        current = await News.findOne({ news_id: String(req.query.news_id) }).select('_id slug status firstPublishedAt author isDeleted').lean();
+        if (!current || current.isDeleted) throw new ErrorHandler(404, 'News not found');
+        assertOwnOrAny(req, current.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY);
+        if (hasBeenPublished(current)) return res.status(200).json({ success: true, locked: true, available: false, slug: current.slug, message: 'The URL is locked because this story has already been published' });
+    }
+    const slug = await normalizeSlug(req.query.slug);
+    const taken = await News.exists({ slug, ...(current ? { _id: { $ne: current._id } } : {}) });
+    return res.status(200).json({ success: true, locked: false, slug, available: !taken });
 });
 
 export const deleteNewsAdmin = tryCatch(async (req, res) => {
@@ -810,12 +1153,12 @@ export const deleteNewsAdmin = tryCatch(async (req, res) => {
 
     // any: always. own: the author, but only drafts unless they may publish (same rule as before)
     const isOwner = Boolean(news.author?._id && news.author._id.equals(req.user._id));
-    const allowed = req.can(P.NEWS_DELETE_ANY) || (req.can(P.NEWS_DELETE_OWN) && isOwner && (news.draft || req.can(P.NEWS_PUBLISH)));
+    const allowed = req.can(P.NEWS_DELETE_ANY) || (req.can(P.NEWS_DELETE_OWN) && isOwner && (news.draft || news.status === 'SCHEDULED' || req.can(P.NEWS_PUBLISH)));
     if (!allowed) throw new ErrorHandler(403, 'You cannot perform this action');
 
-    const wasLive = news.isPublished && !news.draft;
-    news.isDeleted = true;
-    await news.save({ validateBeforeSave: false });
+    const wasLive = news.status === 'PUBLISHED';
+    news.isDeleted = true;                                   // the status stays: restoring from the trash brings the story back exactly as it was
+    await saveNews(news, { validateBeforeSave: false });
 
     await Trash.create({ docId: news._id, model: 'News', deletedBy: req.user._id, deletedAt: new Date(), reason: '' });
     await stackPush(news.update_stack, req.user._id, 'Soft deleted News document');
@@ -841,174 +1184,23 @@ export const deleteNewsAdmin = tryCatch(async (req, res) => {
     })();
 });
 
-const runMigration = async () => {
-    try {
-        const models = ["GalleryNews", "News", 'EventNews', 'YtNews', 'User'];
-
-        for (const modelName of models) {
-            const Model = mongoose.model(modelName);
-
-            // 1. Ensure isDeleted exists
-            await Model.updateMany(
-                { isDeleted: { $exists: false } },
-                { $set: { isDeleted: false } }
-            );
-
-            // 2. Ensure update_stack exists
-            const docsWithoutStack = await Model.find({ update_stack: { $exists: false } });
-
-            for (const doc of docsWithoutStack) {
-                const updateStack = new UpdateStack({
-                    relatedId: doc._id,
-                    type: modelName,
-                    updates: []
-                });
-
-                await updateStack.save();
-
-                doc.update_stack = updateStack._id;
-                await doc.save();
-
-                console.log(`🔗 Added update_stack to ${modelName} doc: ${doc._id}`);
-            }
-        }
-
-        console.log("🎉 Migration complete for all models");
-    } catch (err) {
-        console.error("❌ Migration failed", err);
-    }
-};
-
-const updateOldNews = async () => {
-    try {
-        // Update regular News collection
-        const newsResult = await News.bulkWrite([
-            // Update documents where draft = false
-            {
-                updateMany: {
-                    filter: {
-                        need_approval: { $exists: false },
-                        draft: false
-                    },
-                    update: [
-                        {
-                            $set: {
-                                need_approval: false,
-                                isPublished: true,
-                                post_time: "$createdAt"
-                            }
-                        }
-                    ]
-                }
-            },
-            // Update documents where draft = true or doesn't exist
-            {
-                updateMany: {
-                    filter: {
-                        need_approval: { $exists: false },
-                        $or: [
-                            { draft: true },
-                            { draft: { $exists: false } }
-                        ]
-                    },
-                    update: [
-                        {
-                            $set: {
-                                need_approval: false,
-                                isPublished: false,
-                                // Keep existing post_time or set to null if doesn't exist
-                                post_time: { $ifNull: ["$post_time", null] }
-                            }
-                        }
-                    ]
-                }
-            }
-        ]);
-
-        // Update ScheduleNews collection (now with same Date structure)
-        const scheduleNewsResult = await ScheduleNews.bulkWrite([
-            // Update documents where draft = false
-            {
-                updateMany: {
-                    filter: {
-                        need_approval: { $exists: false },
-                        draft: false
-                    },
-                    update: [
-                        {
-                            $set: {
-                                need_approval: false,
-                                isPublished: true,
-                                post_time: "$createdAt"
-                            }
-                        }
-                    ]
-                }
-            },
-            // Update documents where draft = true or doesn't exist
-            {
-                updateMany: {
-                    filter: {
-                        need_approval: { $exists: false },
-                        $or: [
-                            { draft: true },
-                            { draft: { $exists: false } }
-                        ]
-                    },
-                    update: [
-                        {
-                            $set: {
-                                need_approval: false,
-                                isPublished: false,
-                                // Keep existing post_time or set to null if doesn't exist
-                                post_time: { $ifNull: ["$post_time", null] }
-                            }
-                        }
-                    ]
-                }
-            }
-        ]);
-
-        console.log(`✅ News Collection: Updated ${newsResult.modifiedCount} documents`);
-        console.log(`✅ ScheduleNews Collection: Updated ${scheduleNewsResult.modifiedCount} documents`);
-
-        // Summary
-        const totalModified = (newsResult.modifiedCount || 0) + (scheduleNewsResult.modifiedCount || 0);
-        console.log(`✅ Total documents updated: ${totalModified}`);
-
-    } catch (error) {
-        console.error('❌ Error updating old news:', error);
-    }
-};
-
-const updateAdminTrust = async () => {
-    try {
-        const result = await User.updateMany(
-            { role: 'admin' },
-            { $set: { trusted: false } }
-        );
-
-        console.log(`✅ Updated ${result.modifiedCount} admin users`);
-        console.log(`📋 Matched ${result.matchedCount} admin users`);
-
-        if (result.modifiedCount > 0) {
-            console.log(`🔒 Set trusted to false for all admin users`);
-        } else if (result.matchedCount > 0) {
-            console.log(`ℹ️  All admin users already have trusted set to false`);
-        } else {
-            console.log(`⚠️  No admin users found in the database`);
-        }
-
-    } catch (error) {
-        console.error('❌ Error updating admin trust status:', error);
-    }
-};
-// updateAdminTrust()
-// updateOldNews()
-// runMigration();
-
-
-
+// ───────────────────────── the old "schedule news" URLs keep working ─────────────────────────
+// (same handlers; a scheduled story is just a News with status SCHEDULED now)
+const withBody = (req, patch) => { req.body = { ...(req.body || {}), ...patch }; return req; };
+export const createScheduleNews = (req, res) => createNewsByReporter(withBody(req, { intent: toBool(req.body?.draft) ? 'draft' : 'schedule' }), res);
+export const updateScheduledNews = (req, res) => updateNewsByReporter(req, res);
+export const getScheduleNews = (req, res) => getSingleNewsReporter(req, res);
+export const getScheduleNewsByReporters = (req, res) => { req.query = { ...req.query, status: req.query.draft === 'true' ? 'DRAFT' : 'SCHEDULED' }; return getNewsByReporter(req, res); };
+export const publishScheduleNews = (req, res) => publishNews(req, res);
+export const deleteScheduleNews = (req, res) => deleteNewsAdmin(req, res);
+export const getMyScheduleNewsCount = tryCatch(async (req, res) => {
+    const { tags, state, district, location, draft } = req.body || {};
+    const tf = await buildTaxonomyFilter({ state, district, tag: tags });
+    if (tf.empty) return res.status(200).json({ totalDocs: 0 });
+    const query = { isDeleted: false, author: req.user._id, status: draft ? 'DRAFT' : 'SCHEDULED', ...tf.filter };
+    if (location) query.location = location;
+    return res.status(200).json({ totalDocs: await News.countDocuments(query) });
+});
 
 function getRandomInt(min, max) {
     return Math.floor(Math.random() * (max - min + 1)) + min;
@@ -1052,25 +1244,3 @@ export const incrementLatestNewsReadCount = async () => {
         console.error("[news-read-boost] Failed to increment read count:", error);
     }
 };
-
-// incrementLatestNewsReadCount(); // Initial run on server start
-
-// Runs every night at 3:00 AM server time.
-// Cron format: minute hour day-of-month month day-of-week
-// cron.schedule(
-//     "0 3 * * *",
-//     async () => {
-//         console.log(
-//             `[news-read-boost] Running nightly job at ${new Date().toISOString()}`
-//         );
-
-//         await incrementLatestNewsReadCount();
-//     },
-//     {
-//         timezone: "Asia/Kolkata",
-//     }
-// );
-
-// console.log(
-//     "[news-read-boost] Cron initialized -scheduled for 3:00 AM IST"
-// );

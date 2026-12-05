@@ -12,8 +12,8 @@ const time = (d) => (d ? new Date(d).getTime() : 0);
 /** verified | pending | rejected | null (direct publish / draft: nothing to show) */
 export const approvalState = (i) => {
     if (!i) return null;
-    if (i.need_approval) return "pending";
-    if (i.rejected_at && time(i.rejected_at) > time(i.approved_at)) return "rejected";
+    if (i.status === "PENDING_REVIEW" || i.need_approval) return "pending";      // News carries `status`; the other content types still send need_approval
+    if (i.status === "REJECTED" || (i.rejected_at && time(i.rejected_at) > time(i.approved_at))) return "rejected";
     if (i.approved_by || i.approved_at) return "verified";
     return null;
 };

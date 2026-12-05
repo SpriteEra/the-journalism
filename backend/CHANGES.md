@@ -147,3 +147,24 @@ performance report now read from ShortVideo. Old URLs `/api/v1/videos/*` and `/a
 
 Migration: `node scripts/migrate-videos-to-short-video.js` (dry run) then `--apply`. It keeps `_id`s and slugs, converts state / district names
 to ids, moves old tags to `keywords` (`--tags-to-tags` creates Tag documents instead), keeps the old collections until you pass `--drop-old`.
+
+## Credit (byline) + guests
+- News, LiveNews, ScheduleNews: optional `credit` (User). `author` stays the real writer/owner (permissions, approval, analytics unchanged).
+- `POST create-news | update-news | live | live/:slug | create-scheduled-news | update-scheduled-news` accept `credit` (user id, or empty to clear).
+- Three separate permissions, each does only its own job:
+
+| action | endpoint | needs |
+|---|---|---|
+| give credit / search people to credit | `credit` field on news/live/scheduled, `GET /admin/credit/reporters?search=&limit=&exclude=` | `credit.give` only |
+| create a guest | `POST /admin/credit/guest-reporter` (multipart: `fullName`*, `username`*, `profile`, `about`, `designation`) | `guest.create` only |
+| promote a guest to reporter | `PATCH /admin/guests/:id/promote {email, password, role?, about?, designation?, profile?}` | `user.create` (same as add-reporter); a non-default role also needs `user.assign.role` |
+
+- A guest has no verification step. `guest.verify`, `/verify` and `/reject` are gone (`guest.verify` is dropped from saved roles on boot).
+- A guest (accountType `guest`, role `guest`) can never sign in: placeholder email (`@guest.invalid`), random unknown password, login refused with
+  the same "Invalid credentials" as a wrong password (before the password is compared), no session, no refresh, no socket, no password reset (mail or admin OTP),
+  cannot be given a role, permissions, trust or email until promoted.
+- Promote = real email + password + role (default `reporter`), same profile rules as add-reporter (photo + about >= 20 chars must exist). Permissions/trusted start clean;
+  use the existing endpoints afterwards.
+- Guest username: 3-30 chars `[A-Za-z0-9_.-]`, unique case-insensitively (no `@`, so it can never collide with an email at login).
+- `GET /api/v1/admin/reporters?accountType=guest` lists guests.
+- Public API: `author` is the credited person when set (`credited: true` on news detail); author page lists credited stories.

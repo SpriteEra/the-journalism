@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import User from '../model/user.model.js';
 import News from '../model/news.models.js';
-import ScheduleNews from '../model/scheduleNews.model.js';
 import GalleryNews from '../model/galleryNews.model.js';
 import EventNews from '../model/event.news.model.js';
 import YtNews from '../model/yt-news.models.js';
@@ -144,7 +143,7 @@ const buildReport = async (reporter, start, end, days) => {
         News.countDocuments({ ...createdInRange, draft: true }),
         News.countDocuments({ ...createdInRange, need_approval: true, draft: false }),
         News.countDocuments({ author, isDeleted: true, updatedAt: { $gte: start, $lte: end } }),
-        ScheduleNews.countDocuments({ author, isPublished: false }),
+        News.countDocuments({ author, isDeleted: false, status: 'SCHEDULED' }),
         GalleryNews.aggregate([{ $match: { author, isDeleted: false, isPublished: true, post_time: { $gte: start, $lte: end } } }, { $group: { _id: null, n: { $sum: 1 }, views: { $sum: '$activity.total_reads' } } }]),
         EventNews.aggregate([{ $match: { author, isDeleted: false, draft: false, post_time: { $gte: start, $lte: end } } }, { $group: { _id: null, n: { $sum: 1 }, views: { $sum: '$activity.total_reads' } } }]),
         YtNews.aggregate([{ $match: { author, isDeleted: false, draft: false, createdAt: { $gte: start, $lte: end } } }, { $group: { _id: null, n: { $sum: 1 }, views: { $sum: '$activity.total_reads' } } }]),

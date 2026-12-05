@@ -1,5 +1,5 @@
-import Image from "next/image";
 import sanitizeHtml from "sanitize-html";
+import { InstagramFrame, TweetFrame } from "./SocialFrames";
 
 /**
  * Renders the story body (EditorJS blocks written in the admin panel) with the site's typography.
@@ -46,6 +46,8 @@ const RAW = {
   allowedSchemes: ["http", "https", "mailto", "tel"],
   allowedIframeHostnames: IFRAME_HOSTS,
   transformTags: {
+    // the story title is the page's only h1, so a pasted h1 becomes an h2
+    h1: "h2",
     a: (tag, attribs) => ({ tagName: "a", attribs: { href: attribs.href || "#", target: "_blank", rel: "noopener noreferrer" } }),
   },
 };
@@ -53,6 +55,10 @@ const RAW = {
 export const cleanHtml = (html = "") => sanitizeHtml(String(html), INLINE);
 const cleanRaw = (html = "") => sanitizeHtml(String(html), RAW);
 const plain = (html = "") => sanitizeHtml(String(html), { allowedTags: [], allowedAttributes: {} });
+// plain() returns HTML-escaped text; React escapes again, so "Tom & Jerry" showed as "Tom &amp; Jerry".
+// text() is plain() decoded, for use as JSX text or in an attribute (alt, title). Keep plain() for emptiness checks.
+const decode = (s = "") => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+const text = (html = "") => decode(plain(html));
 const safeUrl = (u = "") => (/^https?:\/\//i.test(String(u).trim()) ? String(u).trim() : null);
 
 export const blocksOf = (content) => (Array.isArray(content) ? content[0]?.blocks : content?.blocks) || [];
@@ -80,7 +86,8 @@ const EMBED_HOSTS = /^https:\/\/(www\.)?(youtube\.com\/embed\/|youtube-nocookie\
  * (we strip scripts, and scripts injected via innerHTML don't execute anyway), so instead we pull the
  * post permalink out of the pasted code and show Instagram's own iframe version of the post.
  */
-const IG_POST = /instagram\.com\/(p|reels?|tv)\/([A-Za-z0-9_-]+)/i;
+// the optional username segment matches links like instagram.com/<user>/reel/<id>/
+const IG_POST = /instagram\.com\/(?:[A-Za-z0-9._]+\/)?(p|reels?|tv)\/([A-Za-z0-9_-]+)/i;
 
 /** any text containing an Instagram post/reel link -> https://www.instagram.com/<type>/<id>/embed */
 const igEmbedUrl = (text = "") => {
@@ -99,20 +106,12 @@ const igFromRaw = (html = "") => {
   return igEmbedUrl(permalink) || igEmbedUrl(s);
 };
 
-const InstagramFrame = ({ src, caption }) => (
-  <div className="my-6 flex w-full flex-col items-center">
-    <iframe
-      src={src}
-      title={caption || "Instagram post"}
-      loading="lazy"
-      scrolling="no"
-      allowFullScreen
-      referrerPolicy="strict-origin-when-cross-origin"
-      className="h-[700px] w-full max-w-[540px] rounded border border-gray-200 bg-white"
-    />
-    {caption && <p className="mt-2 text-center text-sm text-black/60">{caption}</p>}
-  </div>
-);
+/* ───────────── Tweet (pasted embed code) ─────────────
+ * Same idea as Instagram: the tweet embed code is a <blockquote class="twitter-tweet"> + <script>.
+ * The script is stripped, so the status id is pulled out of the pasted code and shown as a tweet iframe.
+ */
+const TW_STATUS = /(?:twitter|x)\.com\/(?:[A-Za-z0-9_]+\/)?status(?:es)?\/(\d+)/i;
+const twFromRaw = (html = "") => (/twitter-tweet/i.test(String(html)) ? String(html).match(TW_STATUS)?.[1] || null : null);
 
 /* ───────────── styles (static class names so Tailwind keeps them) ───────────── */
 const P = "text-lg lg:text-[22px] leading-7 lg:leading-[31px] mt-4 tracking-[0.02em]";
@@ -120,8 +119,14 @@ const H = { 2: "text-[26px] lg:text-[32px]", 3: "text-[22px] lg:text-[27px]", 4:
 const FIRST_ROW_IS_HEADER = true; // style the first table row as a header even if the editor's "With headings" is off
 const ALIGN = { left: "text-left", center: "text-center", right: "text-right", justify: "text-justify" };
 
+// Links the editor made INSIDE text (<a> without a class): Tailwind's reset removes their colour + underline,
+// so they are styled from the wrapper element. These selectors target DESCENDANT <a> tags, so put LINKS on the
+// wrapper (p, h2, ul, blockquote ...), never on an <a> itself.
+const LINKS = "[&_a]:text-red-500 [&_a]:underline [&_a]:underline-offset-2 [&_a]:break-words [&_a:hover]:opacity-80";
+
+// A link we render ourselves (embed fallback, linkTool): the <a> carries its own classes
 const Link = ({ href, className = "" }) => (
-  <a href={href} target="_blank" rel="noopener noreferrer" className={`break-all text-primary underline ${className}`}>{href}</a>
+  <a href={href} target="_blank" rel="noopener noreferrer" className={`break-all text-red-500 underline underline-offset-2 hover:opacity-80 ${className}`}>{href}</a>
 );
 
 const ListItems = ({ items = [], style, start }) => {
@@ -154,17 +159,17 @@ export default function EditorContent({ content, afterBlock }) {
           case "header": {
             const level = Math.min(Math.max(Number(d.level) || 2, 2), 6); // h1 is reserved for the story title
             const Tag = `h${level}`;
-            node = <Tag className={`mt-6 font-khand font-bold leading-snug ${H[level]} ${al} ${MARK}`} dangerouslySetInnerHTML={{ __html: cleanHtml(d.text) }} />;
+            node = <Tag className={`mt-6 font-khand font-bold leading-snug ${H[level]} ${al} ${MARK} ${LINKS}`} dangerouslySetInnerHTML={{ __html: cleanHtml(d.text) }} />;
             break;
           }
 
           case "paragraph":
-            node = plain(d.text).trim() ? <p className={`${P} ${al} ${MARK}`} dangerouslySetInnerHTML={{ __html: cleanHtml(d.text) }} /> : null;
+            node = plain(d.text).trim() ? <p className={`${P} ${al} ${MARK} ${LINKS}`} dangerouslySetInnerHTML={{ __html: cleanHtml(d.text) }} /> : null;
             break;
 
           case "list":
             node = (
-              <div className="mt-4 text-lg lg:text-[22px] lg:leading-[31px]">
+              <div className={`mt-4 text-lg lg:text-[22px] lg:leading-[31px] ${LINKS}`}>
                 <ListItems items={d.items} style={d.style} start={d.meta?.start} />
               </div>
             );
@@ -172,7 +177,7 @@ export default function EditorContent({ content, afterBlock }) {
 
           case "checklist":
             node = (
-              <ul className="mt-4 space-y-1.5 text-lg lg:text-[22px]">
+              <ul className={`mt-4 space-y-1.5 text-lg lg:text-[22px] ${LINKS}`}>
                 {(d.items || []).map((it, k) => (
                   <li key={k} className="flex gap-2">
                     <span aria-hidden>{it.checked ? "☑" : "☐"}</span>
@@ -184,9 +189,9 @@ export default function EditorContent({ content, afterBlock }) {
             break;
 
           case "quote": {
-            const text = d.text ?? d.quote; // EditorJS uses `text`; `quote` kept for older stories
-            node = plain(text).trim() ? (
-              <blockquote className="relative my-8 overflow-hidden rounded-xl border border-black/5 bg-gradient-to-br from-gray-50 to-white px-5 pb-5 pt-12 shadow-sm sm:px-8 sm:pb-6 sm:pt-14">
+            const quoteText = d.text ?? d.quote; // EditorJS uses `text`; `quote` kept for older stories
+            node = plain(quoteText).trim() ? (
+              <blockquote className={`relative my-8 overflow-hidden rounded-xl border border-black/5 bg-gradient-to-br from-gray-50 to-white px-5 pb-5 pt-12 shadow-sm sm:px-8 sm:pb-6 sm:pt-14 ${LINKS}`}>
                 {/* accent bar */}
                 <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-primary" />
                 {/* opening quote mark */}
@@ -195,7 +200,7 @@ export default function EditorContent({ content, afterBlock }) {
                 </svg>
                 <p
                   className={`font-medium italic leading-8 text-gray-900 text-[21px] sm:text-2xl lg:text-[28px] lg:leading-[1.45] ${al || (d.alignment === "center" ? "text-center" : "")}`}
-                  dangerouslySetInnerHTML={{ __html: cleanHtml(text) }}
+                  dangerouslySetInnerHTML={{ __html: cleanHtml(quoteText) }}
                 />
                 {plain(d.caption).trim() && (
                   <footer className="mt-4 flex items-center gap-3">
@@ -211,11 +216,17 @@ export default function EditorContent({ content, afterBlock }) {
           case "image":
           case "simpleImage": {
             const url = d.file?.url || d.url;
-            const cap = plain(d.caption).trim();
+            const cap = text(d.caption).trim();
             node = url ? (
               <figure className={`my-5 ${d.withBackground ? "bg-gray-100 p-3 sm:p-5" : ""}`}>
                 <div className={`relative aspect-video w-full overflow-hidden bg-gray-200 ${d.withBorder ? "border-2 border-gray-400" : "border border-gray-200"}`}>
-                  <Image src={url} alt={cap} fill sizes="(max-width: 1024px) 100vw, 760px" className="object-contain" />
+                  <img
+                    src={url}
+                    alt={cap}
+                    loading="lazy"
+                    decoding="async"
+                    className="absolute inset-0 size-full object-contain"
+                  />
                 </div>
                 {cap && <figcaption className="rounded-b-md bg-[#f2f2f2] p-1 text-center text-[15px]">{cap}</figcaption>}
               </figure>
@@ -237,8 +248,8 @@ export default function EditorContent({ content, afterBlock }) {
                   </svg>
                 </span>
                 <div className="min-w-0">
-                  {plain(d.title).trim() && <p className="text-lg font-bold leading-snug text-amber-900 sm:text-xl">{plain(d.title)}</p>}
-                  {plain(d.message).trim() && <p className="mt-1 text-base leading-relaxed text-amber-900/80 sm:text-lg">{plain(d.message)}</p>}
+                  {plain(d.title).trim() && <p className="text-lg font-bold leading-snug text-amber-900 sm:text-xl">{text(d.title)}</p>}
+                  {plain(d.message).trim() && <p className="mt-1 text-base leading-relaxed text-amber-900/80 sm:text-lg">{text(d.message)}</p>}
                 </div>
               </aside>
             ) : null;
@@ -258,14 +269,15 @@ export default function EditorContent({ content, afterBlock }) {
                   <table className="w-full border-collapse text-[15px] sm:text-base lg:text-lg" style={{ minWidth: `${Math.min(cols * 130, 720)}px` }}>
                     {head && (
                       <thead>
-                        <tr className="bg-primary text-white">
+                        {/* header row is white on the primary colour, so its links stay white and only get an underline */}
+                        <tr className="bg-main1 text-white [&_a]:text-white [&_a]:underline [&_a]:underline-offset-2 [&_a:hover]:opacity-80">
                           {head.map((cell, c) => (
                             <th key={c} scope="col" className="whitespace-nowrap px-3 py-3 text-left text-sm font-bold uppercase tracking-wide sm:px-4 sm:text-[15px]" dangerouslySetInnerHTML={{ __html: cleanHtml(cell) }} />
                           ))}
                         </tr>
                       </thead>
                     )}
-                    <tbody>
+                    <tbody className={LINKS}>
                       {body.map((row, r) => (
                         <tr key={r} className="border-t border-black/10 odd:bg-white even:bg-gray-50 hover:bg-amber-50/60">
                           {Array.from({ length: cols }, (_, c) => (
@@ -282,10 +294,11 @@ export default function EditorContent({ content, afterBlock }) {
           }
 
           case "embed": {
-            const cap = plain(d.caption).trim();
+            const cap = text(d.caption).trim();
             const src = safeUrl(d.embed);
             const source = safeUrl(d.source);
             const tall = src ? /twitframe|platform\.twitter|codepen/i.test(src) : false;
+            const short = /youtube\.com\/shorts\//i.test(d.source || ""); // YouTube Short: portrait 9:16 instead of 16:9
             // Instagram post/reel (embed or source URL) -> Instagram's iframe version
             const ig = igEmbedUrl(d.embed) || igEmbedUrl(d.source);
             if (ig) {
@@ -295,10 +308,10 @@ export default function EditorContent({ content, afterBlock }) {
 
             node = src && EMBED_HOSTS.test(src) ? (
               <div className="my-6 w-full">
-                <div className={`mx-auto w-full max-w-3xl overflow-hidden rounded ${tall ? "h-[500px] bg-white" : "aspect-video bg-black"}`}>
+                <div className={`mx-auto w-full overflow-hidden rounded ${short ? "aspect-[9/16] max-w-sm bg-black" : tall ? "h-[500px] max-w-3xl bg-white" : "aspect-video max-w-3xl bg-black"}`}>
                   <iframe
                     src={src}
-                    title={plain(d.service) || cap || "Embedded media"}
+                    title={text(d.service) || cap || "Embedded media"}
                     loading="lazy"
                     allowFullScreen
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -327,13 +340,20 @@ export default function EditorContent({ content, afterBlock }) {
               break;
             }
 
+            // Pasted tweet embed code (blockquote + script): render as a tweet iframe instead
+            const tw = twFromRaw(d.html);
+            if (tw) {
+              node = <TweetFrame id={tw} />;
+              break;
+            }
+
             const html = cleanRaw(d.html).trim();
-            node = html ? <div className="my-6 flex w-full justify-center [&_iframe]:max-w-full [&_img]:h-auto [&_img]:max-w-full" dangerouslySetInnerHTML={{ __html: html }} /> : null;
+            node = html ? <div className={`my-6 flex w-full justify-center [&_iframe]:max-w-full [&_img]:h-auto [&_img]:max-w-full ${LINKS}`} dangerouslySetInnerHTML={{ __html: html }} /> : null;
             break;
           }
 
           default:
-            node = plain(d.text).trim() ? <p className={`${P} ${al}`} dangerouslySetInnerHTML={{ __html: cleanHtml(d.text) }} /> : null;
+            node = plain(d.text).trim() ? <p className={`${P} ${al} ${LINKS}`} dangerouslySetInnerHTML={{ __html: cleanHtml(d.text) }} /> : null;
         }
 
         return (

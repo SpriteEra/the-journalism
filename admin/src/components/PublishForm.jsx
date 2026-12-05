@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CalendarClock, Check, CircleAlert, Eye, FileClock, ImageIcon, Info, Link2, MapPin, Send, Video } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, CalendarClock, Check, CircleAlert, Eye, FileClock, ImageIcon, Info, Link2, Lock, MapPin, Send, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import httpClient from "../api/httpClient.js";
 import { EditorContext } from "../pages/news/CreateNews.jsx";
@@ -10,7 +10,10 @@ import { TagPicker, TaxonomyFields } from "./taxonomy/TaxonomyFields.jsx";
 import KeywordsField, { addKeywords, normalizeKeywords } from "./news/KeywordsField.jsx";
 import NewsPreview from "./news/NewsPreview.jsx";
 import AdvancedPanel from "./news/AdvancedPanel.jsx";
-import { useFeaturedCurrent } from "../hooks/news";
+import CreditPicker from "./credit/CreditPicker.jsx";
+import { creditId } from "../lib/credit";
+import { checkNewsSlug, useFeaturedCurrent } from "../hooks/news";
+import { fmtPublishAt } from "../lib/newsStatus";
 import SchedulePopUp from "./common/SchedulePopUp.jsx";
 import AITagsPopup from "./keywords/Aitagspopup.jsx";
 import { useCategories, useDistricts, useStates } from "../hooks/admin";
@@ -22,6 +25,7 @@ import { fromIstInput } from "../lib/time";
 import { handleImageError } from "../utils/imageError.js";
 import { Alert, Badge, Button, Card, CardHeader, Field, InfoTip, Input, Switch, Textarea, useConfirm } from "./ui";
 import { cn } from "../lib/cn";
+import { makeSlug, onSlugInput, uniqueSlug } from "../lib/slug.js";
 
 const CHAR_LIMIT = 400;
 const TOPIC_LIMIT = 15;
@@ -44,8 +48,14 @@ for (let i = 0; i < 24; i++) {
   }
 }
 
-/** Builds the multipart body for create / update / schedule. Same field names the API has always used (+ keywords). */
-const buildForm = (b, { newsId, draft = false, ...opts } = {}) => {
+/**
+ * Builds the multipart body for create / update. `intent` tells the server what you want:
+ *   "draft"    keep it private          "publish"  go live (or send for approval when you may not publish)
+ *   "schedule" go live at `when`        "save"     only save the changes, keep the current status
+ * The server decides the resulting status from the intent, the story's current status and what you are allowed to do.
+ * `urlLocked` = the story was published before: its link can no longer change, so the link fields are not sent at all.
+ */
+const buildForm = (b, { newsId, intent = "publish", ...opts } = {}) => {
   const fd = new FormData();
   fd.append("title", b.title);
   if (b.banner?.startsWith?.("data:image")) fd.append("banner", base64ToFile(b.banner, "banner.jpg")); else fd.append("banner", b.banner || "");
@@ -61,16 +71,25 @@ const buildForm = (b, { newsId, draft = false, ...opts } = {}) => {
   fd.append("aiGeneratedTags", JSON.stringify(b.aiGeneratedTags || []));
   ["category", "subCategory", "state", "district"].forEach((k) => fd.append(k, JSON.stringify(b[k] || [])));
   fd.append("location", b.location || "");
+  // credit (byline): not sent = unchanged, "" = removed. Without credit.give an empty value is never sent (the server would refuse it).
+  if (b.credit !== undefined) { const cid = creditId(b.credit); if (cid || opts.canCredit) fd.append("credit", cid); }
   // advanced: SEO (merged over what is stored so other SEO fields survive), page layout, featured story
   const seo = { ...(b.seo || {}) }; delete seo._id;
   fd.append("seo", JSON.stringify(seo));
-  if (b.primaryRoute?.id) fd.append("primaryRoute", JSON.stringify(b.primaryRoute));
+  if (!opts.urlLocked) {
+    if (b.primaryRoute?.id) fd.append("primaryRoute", JSON.stringify(b.primaryRoute));
+    const slug = String(b.slug || "").trim();
+    if (slug) fd.append("slug", slug);                      // empty = the server makes it from the title
+    if (opts.regenerateSlug) fd.append("regenerateSlug", "true");
+  }
   fd.append("relatedNews", JSON.stringify((b.related || []).map((r) => r.news_id)));          // internal links, max 5
   if (b.feature?.enabled) fd.append("featured", JSON.stringify({ enabled: true, until: fromIstInput(b.feature.until).toISOString(), replace: Boolean(opts.replaceFeatured) }));
   else if (b.featured?.isFeatured) fd.append("featured", JSON.stringify({ enabled: false }));
   fd.append("breaking_news", Boolean(b.breaking_news));
   fd.append("sendNotification", Boolean(b.sendNotification));
-  fd.append("draft", String(draft));
+  fd.append("intent", intent);
+  if (opts.when) fd.append("post_time", JSON.stringify(opts.when));            // { date: "2026-11-12", time: "09:15 AM" } in IST
+  if (opts.backdate) fd.append("backdate", "true");                            // admin only: publish with a date in the past
   fd.append("id", newsId);
   return fd;
 };
@@ -98,7 +117,7 @@ const PublishForm = () => {
   const { news_id } = useParams();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const { can, user } = usePermission();
+  const { can, user, isSuper } = usePermission();
   const query = new URLSearchParams(window.location.search);
   const mode = query.get("mode");
   const type = query.get("type");
@@ -113,6 +132,46 @@ const PublishForm = () => {
   const [busy, setBusy] = useState(false);
   const [timeIndex, setTimeIndex] = useState(0);
   const kw = normalizeKeywords(keywords);
+  const [suggested, setSuggested] = useState("");
+  const [slugBusy, setSlugBusy] = useState(false);
+
+  // ── what is this story? `status` comes from the server (undefined for a story that is not saved yet) ──
+  const status = blog.status;
+  const isNewStory = mode !== "edit";
+  const isArchived = status === "ARCHIVED";
+  const isLiveStory = status === "PUBLISHED";
+  // the link is free to change until the first publish; after that it is locked for everybody
+  const urlLocked = Boolean(blog.urlLocked) || isLiveStory || isArchived;
+  const [regenerateSlug, setRegenerateSlug] = useState(false);
+  const [slugCheck, setSlugCheck] = useState({ state: "idle", message: "" });
+  const slug = blog.slug || "";
+
+  // "is this link free?" while the reporter types (waits half a second after the last key)
+  useEffect(() => {
+    if (urlLocked || slug.trim() || !title?.trim()) { setSuggested(""); setSlugBusy(false); return undefined; }
+    let alive = true;
+    setSlugBusy(true);
+    const id = setTimeout(async () => {
+      try {
+        const base = await makeSlug(title);
+        const s = await uniqueSlug(base, async (x) => (await checkNewsSlug(x, isNewStory ? undefined : news_id)).available);
+        if (alive) setSuggested(s);
+      } finally { if (alive) setSlugBusy(false); }
+    }, 800);
+    return () => { alive = false; clearTimeout(id); };
+  }, [title, slug, urlLocked, isNewStory, news_id]);
+
+  useEffect(() => {
+    if (urlLocked || !slug.trim()) { setSlugCheck({ state: "idle", message: "" }); return undefined; }
+    setSlugCheck({ state: "checking", message: "" });
+    const id = setTimeout(async () => {
+      try {
+        const r = await checkNewsSlug(slug, isNewStory ? undefined : news_id);
+        setSlugCheck(r.available ? { state: "free", message: `Free: ${r.slug}` } : { state: r.locked ? "locked" : "taken", message: r.message || "This link is already used by another story" });
+      } catch (e) { setSlugCheck({ state: "error", message: errMsg(e, "Could not check the link") }); }
+    }, 500);
+    return () => clearTimeout(id);
+  }, [slug, urlLocked, isNewStory, news_id]);
 
   const { data: featuredNow } = useFeaturedCurrent(can("news.feature"));
   const cats = useCategories(); const states = useStates(); const districts = useDistricts();
@@ -141,7 +200,7 @@ const PublishForm = () => {
   const names = (list, source, pick) => (list || []).map((id) => pick(source.find((x) => x._id === id) || {})).filter(Boolean);
   const previewNews = {
     title, banner, description, content, imageRef, isVideo, video, location, keywords: kw,
-    author: user?.fullName || user?.username, createdAt: new Date(),
+    author: blog.credit?.fullName || user?.fullName || user?.username, createdAt: new Date(),
     categories: [...names(category, cats.data || [], (c) => c.name), ...names(subCategory, cats.data || [], (c) => c.name)],
     topics: tags || [],
     places: [...names(state, states.data || [], (s) => s.displayName || s.state), ...names(district, districts.data || [], (d) => d.displayName || d.district)],
@@ -194,43 +253,30 @@ const PublishForm = () => {
   const linkBase = primary || routeAll[0];
 
   useEffect(() => {      // keep the stored choice valid when the editor unselects the section that was primary
-    if (primary && (blog.primaryRoute?.id !== primary.id || blog.primaryRoute?.kind !== primary.kind)) setBlog((p) => ({ ...p, primaryRoute: { kind: primary.kind, id: primary.id } }));
+    if (!urlLocked && primary && (blog.primaryRoute?.id !== primary.id || blog.primaryRoute?.kind !== primary.kind)) setBlog((p) => ({ ...p, primaryRoute: { kind: primary.kind, id: primary.id } }));
   }, [primary?.id, primary?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // users only know "category": sub-categories are labelled the same
   const kindLabel = { category: "category", subCategory: "category", state: "state" };
   const origin = (import.meta.env.VITE_CLIENT_URL || "yoursite.com").replace(/^https?:\/\//, "");
 
-  const saveDraft = async () => {
-    if (!title?.trim()) return toast.error("Add a title first");
-    setBusy(true);
-    const id = toast.loading("Saving draft…");
-    try {
-      const endpoint = mode === "edit" ? "/update-news" : "/create-news";
-      await httpClient.post(endpoint, buildForm({ ...blog, feature: { enabled: false } }, { newsId: news_id, draft: true }), { headers: { "Content-Type": "multipart/form-data" } });
-      toast.success("Saved as draft", { id });
-      localStorage.removeItem("blog");
-      queryClient.invalidateQueries({ queryKey: ["news"] });
-      navigate("/dashboard/draft-news");
-    } catch (e) { toast.error(errMsg(e, "Could not save the draft"), { id }); } finally { setBusy(false); }
-  };
-
-  // a story that was saved as a draft and is not published yet
-  const isDraftStory = blog.draft === true || type === "draft";
-  const isNewStory = mode !== "edit";
-
-  // Draft + Publish while the story is new or still a draft; only Update once it is live
-  const canDraft = isNewStory || isDraftStory;
+  // ── what may this person do with it? ──
+  const isDraftStory = !isNewStory && (status === "DRAFT" || status === "REJECTED");
+  const isScheduledStory = status === "SCHEDULED" || status === "APPROVED";
   const canPublish = can("news.publish");
-  const isReviewer = type === "review" && can("news.approve");                       // an approver opened it from the review queue
-  const needsReview = !canPublish && !isReviewer && (isNewStory || isDraftStory);    // this submit goes to the review queue
-  const verb = isReviewer ? "Approve & publish" : needsReview ? "Submit for approval" : isNewStory || isDraftStory || type === "guest-news" ? "Publish" : "Update";
+  const isReviewer = type === "review" && can("news.approve") && status === "PENDING_REVIEW";   // an approver opened it from the review queue
+  const admin = user?.role === "admin";                                                         // a publish date in the past: the server allows it for the admin role only
+  const canDraft = isNewStory || isDraftStory;                                                  // live and archived stories never go back to draft; a scheduled one has "Back to draft"
+  const needsReview = !canPublish && !isReviewer && (isNewStory || isDraftStory);               // this submit goes to the review queue
+  const editedAfterApproval = isScheduledStory && !canPublish && !can("news.approve");          // saving sends it back to review: the approved text changed
+  const submitIntent = isReviewer || isNewStory || isDraftStory ? "publish" : "save";
+  const verb = isReviewer ? "Approve & publish" : needsReview ? "Submit for approval" : submitIntent === "publish" ? "Publish" : isArchived ? "Save changes" : "Update";
 
   const canSchedule = can("news.schedule");
-  const showSchedule =
-    canSchedule && Boolean(user?.trusted) &&
-    ((mode !== "edit" && type !== "guest-news") ||
-      (mode === "edit" && type === "schedule_news"));
+  const showSchedule = canSchedule && Boolean(user?.trusted || isSuper) && type !== "guest-news" && (isNewStory || isDraftStory || isScheduledStory);
+  const scheduleLabel = isScheduledStory ? "Reschedule" : t("Schedule");
+  const showPublishNow = canPublish && (isScheduledStory || isArchived);                       // publish a scheduled story earlier, or an archived one again
+  const showBackToDraft = canSchedule && isScheduledStory;
 
   const goBackToEditor = () => {
     setEditorState("editor");
@@ -240,64 +286,123 @@ const PublishForm = () => {
     ));
   };
 
-  const post = async (replaceFeatured) => {
-    const endpoint = mode === "edit" && type === "guest-news" ? "/publish-guest-news" : mode === "edit" ? "/update-news" : "/create-news";
-    return httpClient.post(endpoint, buildForm(blog, { newsId: news_id, replaceFeatured }), { headers: { "Content-Type": "multipart/form-data" } });
+  const leave = (to) => {
+    ["news", "news-counts", "review-queue", "featured-current"].forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
+    localStorage.removeItem("blog");
+    navigate(to);
   };
 
+  const post = async (intent, { replaceFeatured, when, backdate } = {}) => {
+    const endpoint = mode === "edit" && type === "guest-news" ? "/publish-guest-news" : mode === "edit" ? "/update-news" : "/create-news";
+    const goesLive = intent === "publish" || (intent === "save" && isLiveStory);                 // only a story that is live can be featured
+    const form = buildForm(goesLive ? blog : { ...blog, feature: { enabled: false } }, { newsId: news_id, intent, replaceFeatured, when, backdate, urlLocked, regenerateSlug, canCredit: can("credit.give") });
+    return httpClient.post(endpoint, form, { headers: { "Content-Type": "multipart/form-data" } });
+  };
+
+  /** post, and when another story is featured right now ask before replacing it. Returns null when the person said "keep it". */
+  const send = async (intent, extra, toastId, loadingText) => {
+    try { return await post(intent, extra); } catch (e) {
+      const conflict = e?.response?.status === 409 && e.response.data?.data?.code === "FEATURED_CONFLICT" ? e.response.data.data.current : null;
+      if (!conflict) throw e;
+      toast.dismiss(toastId);
+      const replace = await confirm({
+        title: "Replace the featured story?", tone: "warning", confirmLabel: "Replace it", cancelLabel: "Keep it",
+        message: `“${conflict.title}” is the featured story right now. If you continue it is removed from the top and this story takes its place.`,
+      });
+      if (!replace) return null;
+      toast.loading(loadingText, { id: toastId });
+      return post(intent, { ...extra, replaceFeatured: true });
+    }
+  };
+
+  const blocked = () => {
+    if (slugCheck.state === "taken") { toast.error("That link is already used by another story. Change it first."); return true; }
+    return false;
+  };
+
+  // Save as draft / Back to draft (a scheduled story is taken off the schedule)
+  const saveDraft = async () => {
+    if (!title?.trim()) return toast.error("Add a title first");
+    if (blocked()) return undefined;
+    setBusy(true);
+    const id = toast.loading(isScheduledStory ? "Moving back to draft…" : "Saving draft…");
+    try {
+      await post("draft");
+      toast.success(isScheduledStory ? "Moved back to draft" : "Saved as draft", { id });
+      leave("/dashboard/draft-news");
+    } catch (e) { toast.error(errMsg(e, "Could not save the draft"), { id }); } finally { setBusy(false); }
+    return undefined;
+  };
+
+  // the main button: publish / send for approval / approve / update / save an archived story
   const submit = async () => {
     if (!ready) return toast.error(`Missing: ${firstProblem?.text}`);
     if (blog.feature?.enabled && !blog.feature.until) return toast.error("Choose until when the story stays featured");
+    if (blocked()) return undefined;
     const ok = await confirm({
-      title: needsReview ? "Send for approval?" : isReviewer ? "Approve and publish?" : verb === "Publish" ? "Publish this story?" : "Update this story?",
+      title: needsReview ? "Send for approval?" : isReviewer ? "Approve and publish?" : isArchived ? "Save changes?" : isScheduledStory ? "Save changes?" : verb === "Publish" ? "Publish this story?" : "Update this story?",
       message: needsReview
         ? "It will not go live yet. It is published as soon as an authorized person approves it, and you get a notification with the result."
-        : blog.feature?.enabled ? "It goes live now and is pinned at the top of the site as the featured story." : sendNotification ? "It goes live now and a push notification is sent to readers." : "It goes live right away.",
+        : isArchived ? "The story stays archived and off the website. Use “Publish again” when it should go back on."
+          : editedAfterApproval ? "The story was already approved. Your changes need approval again before it is published."
+            : isScheduledStory ? "The changes are saved and the story keeps its scheduled time."
+              : blog.feature?.enabled ? "It goes live now and is pinned at the top of the site as the featured story."
+                : sendNotification ? "It goes live now and a push notification is sent to readers." : isLiveStory ? "The changes are visible on the website right away. The story link stays the same." : "It goes live right away.",
       tone: "primary", confirmLabel: t(verb),
     });
-    if (!ok) return;
+    if (!ok) return undefined;
     setBusy(true);
-    const id = toast.loading(needsReview ? "Sending for approval…" : mode === "edit" ? "Updating…" : "Publishing…");
+    const loading = needsReview ? "Sending for approval…" : mode === "edit" ? "Updating…" : "Publishing…";
+    const id = toast.loading(loading);
     try {
-      let res;
-      try { res = await post(false); }
-      catch (e) {
-        // another story is featured right now: ask before replacing it
-        const conflict = e?.response?.status === 409 && e.response.data?.data?.code === "FEATURED_CONFLICT" ? e.response.data.data.current : null;
-        if (!conflict) throw e;
-        toast.dismiss(id);
-        const replace = await confirm({
-          title: "Replace the featured story?", tone: "warning", confirmLabel: "Replace it", cancelLabel: "Keep it",
-          message: `“${conflict.title}” is the featured story right now. If you continue it is removed from the top and this story takes its place.`,
-        });
-        if (!replace) { setBusy(false); return; }
-        toast.loading("Publishing…", { id });
-        res = await post(true);
-      }
-      const pending = Boolean(res?.data?.pending || res?.data?.submitted);
-      toast.success(pending ? "Sent for approval. It will be published once an authorized person approves it." : isReviewer ? "Approved and published" : "Published successfully", { id, duration: pending ? 7000 : 4000 });
-      localStorage.removeItem("blog");
-      queryClient.invalidateQueries({ queryKey: ["news"] });
-      queryClient.invalidateQueries({ queryKey: ["review-queue"] });
-      queryClient.invalidateQueries({ queryKey: ["featured-current"] });
-      navigate(isReviewer ? "/dashboard/review-news" : "/dashboard/news");
+      const res = await send(submitIntent, {}, id, loading);
+      if (!res) { setBusy(false); return undefined; }
+      const pending = Boolean(res.data?.pending || res.data?.submitted);
+      toast.success(pending ? "Sent for approval. It will be published once an authorized person approves it." : isReviewer ? "Approved and published" : isArchived ? "Saved. The story is still archived." : mode === "edit" ? "Updated successfully" : "Published successfully", { id, duration: pending ? 7000 : 4000 });
+      leave(isReviewer ? "/dashboard/review-news" : isArchived ? "/dashboard/archived-news" : isScheduledStory && !pending ? "/dashboard/schedule-news" : "/dashboard/news");
     } catch (e) { toast.error(errMsg(e, needsReview ? "Failed to send for approval" : "Failed to publish"), { id }); } finally { setBusy(false); }
+    return undefined;
   };
 
-  const schedule = async () => {
-    if (!canSchedule) return toast.error("You don't have permission to schedule news");
+  // scheduled story earlier than planned / archived story again: saves the edits AND makes it live
+  const publishNow = async () => {
+    if (!ready) return toast.error(`Missing: ${firstProblem?.text}`);
+    if (blocked()) return undefined;
+    const ok = await confirm({
+      title: isArchived ? "Publish again?" : "Publish now?",
+      message: isArchived ? "Your changes are saved and the story goes back on the website at its old link and with its original date." : "Your changes are saved and the story goes live immediately instead of at its scheduled time.",
+      tone: "primary", confirmLabel: isArchived ? "Publish again" : "Publish now",
+    });
+    if (!ok) return undefined;
+    setBusy(true);
+    const id = toast.loading("Publishing…");
+    try {
+      const res = await send("publish", {}, id, "Publishing…");
+      if (!res) { setBusy(false); return undefined; }
+      toast.success(isArchived ? "The story is live again" : "Published successfully", { id });
+      leave("/dashboard/news");
+    } catch (e) { toast.error(errMsg(e, "Failed to publish"), { id }); } finally { setBusy(false); }
+    return undefined;
+  };
 
+  // schedule (or reschedule). `backdate` = an admin picked a date in the past: the story is published now with that date.
+  const schedule = async ({ backdate = false } = {}) => {
+    if (!canSchedule) return toast.error("You don't have permission to schedule news");
     if (!ready) return toast.error(`Missing: ${firstProblem?.text}`);
     if (!post_time?.date) return toast.error("Please select the schedule date");
     if (!post_time?.time) return toast.error("Please select the schedule time");
-    const id = toast.loading(mode === "edit" ? "Updating scheduled news…" : "Scheduling…");
+    if (blocked()) return undefined;
+    const loading = backdate ? "Publishing…" : isScheduledStory ? "Updating the schedule…" : "Scheduling…";
+    const id = toast.loading(loading);
     try {
-      const fd = buildForm(blog, { newsId: news_id }); fd.append("post_time", JSON.stringify(post_time));
-      await httpClient.post(mode === "edit" ? "/update-scheduled-news" : "/create-scheduled-news", fd, { headers: { "Content-Type": "multipart/form-data" } });
-      toast.success(`News ${mode === "edit" ? "updated" : "scheduled"} successfully`, { id });
-      localStorage.removeItem("blog");
-      navigate("/dashboard/schedule-news");
+      const res = await send("schedule", { when: post_time, backdate }, id, loading);
+      if (!res) return undefined;
+      const st = res.data?.status;
+      toast.success(res.data?.message || (st === "PUBLISHED" ? "Published" : "News scheduled successfully"), { id });
+      setScheduleOpen(false);
+      leave(st === "SCHEDULED" ? "/dashboard/schedule-news" : "/dashboard/news");
     } catch (e) { toast.error(errMsg(e, "Failed to schedule"), { id }); }
+    return undefined;
   };
 
   return (
@@ -319,16 +424,24 @@ const PublishForm = () => {
               Save as draft
             </Button>
           )}
+          {showBackToDraft && (
+            <Button variant="outline" leftIcon={FileClock} disabled={busy} onClick={saveDraft}>
+              Back to draft
+            </Button>
+          )}
           {showSchedule && (
             <Button variant="outline" leftIcon={CalendarClock} onClick={() => setScheduleOpen(true)}>
-              {mode === "edit" ? "Update schedule" : t("Schedule")}
+              {scheduleLabel}
             </Button>
           )}
-          {type !== "schedule_news" && (
-            <Button leftIcon={Send} loading={busy} onClick={submit}>
-              {t(verb)}
+          {showPublishNow && (
+            <Button variant="outline" leftIcon={isArchived ? ArchiveRestore : Send} disabled={busy} onClick={publishNow}>
+              {isArchived ? "Publish again" : "Publish now"}
             </Button>
           )}
+          <Button leftIcon={Send} loading={busy} onClick={submit}>
+            {t(verb)}
+          </Button>
         </div>
       </div>
       <div className="grid gap-3 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] ">
@@ -387,7 +500,7 @@ const PublishForm = () => {
                   <p className="rounded-xl bg-warning-soft p-3 text-sm text-fg-muted">Choose a category or state - the story link needs one of them.</p>
                 ) : (
                   <>
-                    {routeOptions.length > 1 && (
+                    {!urlLocked && routeOptions.length > 1 && (
                       <div role="radiogroup" aria-label="Primary section of the link" className="mb-3 flex flex-wrap gap-2">
                         {routeOptions.map((o) => {
                           const on = primary?.id === o.id && primary?.kind === o.kind;
@@ -401,16 +514,46 @@ const PublishForm = () => {
                       </div>
                     )}
                     <p className="break-all rounded-xl border border-line bg-surface px-3 py-2.5 font-mono text-xs text-fg-muted sm:text-sm">
-                      {origin}/<b className="text-fg">{linkBase.slug || "…"}</b>/news/<span className="text-fg-subtle">{blog.slug || "story-name"}</span>
+                      <span className="text-fg-subtle">{blog.slug || suggested || "story-name"}</span>
                     </p>
-                    {routeOptions.length > 1 && <p className="mt-2 text-xs text-fg-subtle">Primary section: <b className="text-fg">{primary?.name}</b>. Tap another one to change it.</p>}
+                    {!urlLocked && routeOptions.length > 1 && <p className="mt-2 text-xs text-fg-subtle">Primary section: <b className="text-fg">{primary?.name}</b>. Tap another one to change it.</p>}
+                    {urlLocked ? (
+                      <p className="mt-2 flex items-start gap-1.5 text-xs text-fg-subtle"><Lock className="mt-0.5 size-3.5 shrink-0" />The link is locked because the story was published. It never changes, so Google and shared links keep working.</p>
+                    ) : (
+                      <div className="mt-3 space-y-1.5">
+                        <Field label="Story name in the link" hint="Suggested from the title. It is only a preview: nothing is saved until you use it or type your own. If you leave this empty, the link is made when the story is saved.">
+                          <div className="flex items-center gap-2">
+                            <div className="min-w-0 flex-1">
+                              <Input value={slug} maxLength={300} placeholder={slugBusy ? "Making the link…" : suggested || "story-name"} className="font-mono"
+                                onChange={(e) => onSlugInput(e, (v) => update({ slug: v }), false)} />
+                            </div>
+                            {!slug.trim() && suggested && (
+                              <Button type="button" variant="outline" onClick={() => update({ slug: suggested })}>Use this</Button>
+                            )}
+                          </div>
+                        </Field>
+                        {slugCheck.state !== "idle" && (
+                          <p className={cn("text-xs", slugCheck.state === "free" ? "text-success" : slugCheck.state === "checking" ? "text-fg-subtle" : "text-danger")}>
+                            {slugCheck.state === "checking" ? "Checking…" : slugCheck.message}
+                          </p>
+                        )}
+                        {!isNewStory && blog.slug && title && (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-fg-muted">
+                            <input type="checkbox" checked={regenerateSlug} onChange={(e) => setRegenerateSlug(e.target.checked)} />
+                            Rebuild the link from the new title when I save (only if the story name above is empty)
+                          </label>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
             </div>
           </Card>
 
-          <AdvancedPanel blog={blog} update={update} title={title} description={description} canFeature={can("news.feature") && canPublish} currentFeatured={featuredNow} editingId={news_id} />
+          <CreditPicker value={blog.credit} onChange={(p) => update({ credit: p })} excludeId={typeof blog.author === "object" ? blog.author?._id : blog.author} />
+
+          <AdvancedPanel blog={blog} update={update} title={title} description={description} canFeature={can("news.feature") && canPublish && !isArchived && !isScheduledStory} currentFeatured={featuredNow} editingId={news_id} />
         </div>
 
         <aside className="space-y-5 lg:sticky lg:top-34 lg:self-start">
@@ -424,6 +567,16 @@ const PublishForm = () => {
               <p className="hindi-font line-clamp-3 text-sm text-fg-subtle">{description}</p>
             </div>
           </Card>
+          {isArchived && (
+            <Alert tone="warning">
+              This story is archived: off the website. You can edit it and publish it again at the same link. It cannot go back to draft or be scheduled.
+            </Alert>
+          )}
+          {isScheduledStory && (
+            <Alert tone="info">
+              Scheduled for <b>{fmtPublishAt(blog.publishAt)}</b>.{editedAfterApproval && " Saving your changes sends the story for approval again."}
+            </Alert>
+          )}
           {needsReview && (
             <Alert tone="info">
               Your story is reviewed before it goes live. After you submit it, an authorized person approves it and only then is it published. You are notified of the result.
@@ -443,23 +596,23 @@ const PublishForm = () => {
           )}
 
           <div className="fixed inset-x-0 -bottom-5 z-30 flex justify-between flex-wrap lg:grid lg:grid-cols-2 gap-2 border-t border-line bg-surface/95 p-3 backdrop-blur lg:static lg:z-auto lg:grid-cols-1 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
-            {type !== "schedule_news" &&
-              <Button
-                size="lg"
-                leftIcon={Send}
-                loading={busy}
-                onClick={submit}
-                className="order-3 lg:order-1 lg:w-full max-sm:max-w-fit max-sm:px-5">{t(verb)}
-              </Button>
-            }
+            <Button
+              size="lg"
+              leftIcon={Send}
+              loading={busy}
+              onClick={submit}
+              className="order-3 lg:order-1 lg:w-full max-sm:max-w-fit max-sm:px-5">{t(verb)}
+            </Button>
             {canDraft && <Button size="lg" variant="outline" leftIcon={FileClock} disabled={busy} onClick={saveDraft} className="order-2 lg:w-full">Save as draft</Button>}
+            {showBackToDraft && <Button size="lg" variant="outline" leftIcon={FileClock} disabled={busy} onClick={saveDraft} className="order-2 lg:w-full">Back to draft</Button>}
+            {showPublishNow && <Button size="lg" variant="outline" leftIcon={isArchived ? ArchiveRestore : Send} disabled={busy} onClick={publishNow} className="order-2 lg:w-full">{isArchived ? "Publish again" : "Publish now"}</Button>}
             {showSchedule && (
-              <Button size="lg" variant="outline" leftIcon={CalendarClock} onClick={() => setScheduleOpen(true)} className="hidden lg:inline-flex lg:order-3 lg:w-full">{mode === "edit" ? "Update schedule" : t("Schedule")}</Button>
+              <Button size="lg" variant="outline" leftIcon={CalendarClock} onClick={() => setScheduleOpen(true)} className="hidden lg:inline-flex lg:order-3 lg:w-full">{scheduleLabel}</Button>
             )}
             <Button size="lg" variant="ghost" leftIcon={Eye} onClick={() => setPreviewOpen(true)} className="order-1 px-3 lg:order-4 lg:w-full lg:border lg:border-line"><span className="sr-only lg:not-sr-only">{t("Full preview")}</span></Button>
           </div>
           {showSchedule && (
-            <Button variant="outline" leftIcon={CalendarClock} onClick={() => setScheduleOpen(true)} className="w-full lg:hidden">{mode === "edit" ? "Update schedule" : t("Schedule")}</Button>
+            <Button variant="outline" leftIcon={CalendarClock} onClick={() => setScheduleOpen(true)} className="w-full lg:hidden">{scheduleLabel}</Button>
           )}
         </aside>
       </div>
@@ -467,7 +620,7 @@ const PublishForm = () => {
       <NewsPreview open={previewOpen} onClose={() => setPreviewOpen(false)} news={previewNews} />
       {showSchedule && (
         <SchedulePopUp
-          popupOpen={scheduleOpen} setPopUpOpen={setScheduleOpen} post_time={post_time} handleSchedule={schedule}
+          popupOpen={scheduleOpen} setPopUpOpen={setScheduleOpen} post_time={post_time} handleSchedule={schedule} allowPast={admin}
           handleDateChange={(val) => update({ post_time: { ...post_time, date: val } })}
           handleTimeChange={(i) => { setTimeIndex(i); update({ post_time: { ...post_time, time: timeOptions[i] } }); }}
           timeOptions={timeOptions} selectedTimeIndex={timeIndex}
