@@ -159,6 +159,7 @@ const BlogEditor = () => {
       video,
       isVideo,
       is_literature,
+      status,
     },
     setBlog,
     textEditor,
@@ -168,6 +169,9 @@ const BlogEditor = () => {
 
     setHasChanges,
   } = useContext(EditorContext);
+  const isNewStory = mode !== "edit";
+  const isDraftStory = !isNewStory && (status === "DRAFT" || status === "REJECTED");
+  const canDraft = isNewStory || isDraftStory;
 
   const handleToggleVideo = () => {
     setShowVideo(!showVideo);
@@ -520,7 +524,7 @@ const BlogEditor = () => {
             <ArrowRight size={20} className="max-sm:hidden" />
             Next
           </button>
-          {mode !== "edit" && (
+          {canDraft && (
             <button
               className="btn-blue-outline max-sm:rounded bg-surface hover:bg-surface-2 text-fg-muted border border-line-strong flex gap-1 items-center max-sm:text-sm"
               onClick={handleSaveDraft}
@@ -637,7 +641,7 @@ const BlogEditor = () => {
                   <ArrowRight size={20} />
                   Next
                 </button>
-                {mode !== "edit" && (
+                {canDraft && (
                   <button
                     className="btn-blue-outline lg:py-2 bg-surface hover:bg-surface-2 text-fg-muted border border-line-strong flex gap-1 items-center justify-center w-full"
                     onClick={handleSaveDraft}

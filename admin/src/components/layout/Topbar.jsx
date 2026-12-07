@@ -15,6 +15,7 @@ import Menu, { MenuItem, MenuLabel, MenuSeparator } from "../ui/Menu";
 import Breadcrumbs from "./Breadcrumbs";
 import LanguageSwitch from "./LanguageSwitch";
 import { useTranslation } from "react-i18next";
+import PageSearch from "./PageSearch";
 
 const THEMES = [["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "System", Monitor]];
 
@@ -25,7 +26,6 @@ export default function Topbar({ onOpenMenu }) {
   const { theme, resolved, setTheme } = useTheme();
   const { t } = useTranslation();
 
-  console.log(user)
   const logout = async () => {
     const id = toast.loading("Logging out…");
     try { await httpClient.post("/log-out"); } catch { /* the session is dropped locally either way */ }
@@ -46,6 +46,7 @@ export default function Topbar({ onOpenMenu }) {
       </div>
 
       <div className="flex items-center gap-0.5 sm:gap-2 max-sm:justify-end max-sm:w-full">
+        <PageSearch />
         {can("tools.ai") && <OraAIButton />}
         <IconButton label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={() => setTheme(resolved === "dark" ? "light" : "dark")} className="hidden sm:inline-flex">
           {resolved === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}

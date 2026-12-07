@@ -2,7 +2,7 @@ import cron from 'node-cron';
 import moment from 'moment-timezone';
 import News from '../model/news.models.js';
 import User from '../model/user.model.js';
-import UpdateStack from '../model/updatedstack.model.js';
+import { stackPush } from '../utils/updateStack.js';
 import ErrorHandler from '../utils/errorHandler.js';
 import { P } from '../config/permissions.js';
 import { assertTransition, flagsFor, logEntry, STATUS_LOG_LIMIT } from '../utils/newsStatus.js';
@@ -101,12 +101,6 @@ export const ensureSlugFree = async (slug, excludeId) => {
     if (taken) throw new ErrorHandler(409, 'This URL is already used by another story');
 };
 
-// ═══════════════════════════ the one place a status changes ═══════════════════════════
-
-const stackPush = (stackId, userId, description) => stackId && UpdateStack.updateOne(
-    { _id: stackId },
-    { $push: { updates: { updatedBy: userId || undefined, updatedByModel: 'User', updatedAt: new Date(), description } } },
-).catch(() => { });
 
 /**
  * Atomic status change. The update only matches while the story still has the status we read, so two people (or a person and the

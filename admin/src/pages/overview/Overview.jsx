@@ -37,9 +37,9 @@ function LiveBadge({ live, updatedAt, serverAge = 0, fetching, onRefresh }) {
   const delayed = secs !== null && secs > 120;
   const label =
     secs === null ? "Connecting…"
-    : secs < 30 ? "just now"
-    : secs < 60 ? "30s ago"
-    : `${Math.floor(secs / 60)}m ago`;
+      : secs < 30 ? "just now"
+        : secs < 60 ? "30s ago"
+          : `${Math.floor(secs / 60)}m ago`;
 
   return (
     <span className={pill} role="status" aria-live="off">
@@ -179,7 +179,7 @@ export default function Overview() {
   const canSee = can("analytics.view");
 
   // one API for every filter; Today sends today=true and polls every 30s
-const { data, isLoading, isPlaceholderData, isFetching, dataUpdatedAt, error, refetch } = useAnalyticsDashboard(range, canSee, { today: isToday });
+  const { data, isLoading, isPlaceholderData, isFetching, dataUpdatedAt, error, refetch } = useAnalyticsDashboard(range, canSee, { today: isToday });
   const loading = isLoading || isPlaceholderData;   // don't show the old filter's numbers under the new label
   const d = data?.data; const o = d?.overview;
 
@@ -224,7 +224,13 @@ const { data, isLoading, isPlaceholderData, isFetching, dataUpdatedAt, error, re
         <div className="relative flex flex-col gap-3 sm:gap-6">
           <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-4">
             <div className="flex flex-wrap items-center gap-1 sm:gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/80 px-3 py-1.5 text-xs font-medium text-fg-muted backdrop-blur"><Sparkles className="size-3.5" />Insights · {isToday ? "today" : isDay ? "yesterday" : `last ${days} days`}</span>
+              {
+                isToday ?
+                  <Link to="/dashboard/live-analytics" className="">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/80 px-3 py-1.5 text-xs font-medium text-fg-muted backdrop-blur"><Sparkles className="size-3.5" />Insights · {isToday ? "today" : isDay ? "yesterday" : `last ${days} days`}</span>
+                  </Link> :
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/80 px-3 py-1.5 text-xs font-medium text-fg-muted backdrop-blur"><Sparkles className="size-3.5" />Insights · {isToday ? "today" : isDay ? "yesterday" : `last ${days} days`}</span>
+              }
               <LiveBadge live={isToday && canSee} updatedAt={dataUpdatedAt} serverAge={data?.cache?.ageSeconds || 0} fetching={isFetching && !isPlaceholderData} onRefresh={refetch} />
             </div>
             <div className="flex flex-col items-end gap-2 sm:gap-3">

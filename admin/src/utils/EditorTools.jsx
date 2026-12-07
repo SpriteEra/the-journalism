@@ -71,7 +71,16 @@ export const tools = {
     },
     tunes: ["alignmentTune"],
   },
-  customHyperlink: CustomHyperlink,
+  customHyperlink: {
+    class: CustomHyperlink,
+    config: {
+      // Optional: use your own backend instead of Microlink (recommended for production)
+      // fetchPreview: async (url) => {
+      //   const res = await fetch(`/api/link-preview?url=${encodeURIComponent(url)}`);
+      //   return res.json(); // { title, description, image, logo, siteName }
+      // },
+    },
+  },
   image: {
     class: ImageTool,
     config: {

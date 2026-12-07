@@ -782,9 +782,10 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     // full document validation (category rule etc.) -assign + save instead of findOneAndUpdate so hooks run
     news.set(updateData);
     const entries = (statusChanged || scheduleMoved) ? applyDecision(news, decision, { req, now }) : [];
-    if (!statusChanged && changes.length && !scheduleMoved) entries.push(logEntry({ action: decision.action === 'UPDATED' ? 'UPDATED' : decision.action, from: cur, to: cur, by: actorId, note: changes.join(', ') }));
     for (const e of entries) news.statusLog.push(e);
     await saveNews(news);
+
+
     if (featureNow) await unfeatureOthers(news._id);
     if (uploadedBanner && oldBanner && !oldBannerMedia) deleteImage(oldBanner).catch(() => { });   // old image goes only after the new save succeeded
 

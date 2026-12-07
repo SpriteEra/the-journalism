@@ -11,6 +11,7 @@ import usePermission from "../../hooks/usePermission";
 import ImageResizer, { cropToFile, useResizerState } from "../../components/media/ImageResizer";
 import { IMAGE_ACCEPT, OUTPUT_HEIGHT, OUTPUT_WIDTH, isWide, pickImage, readSize, titleOf, useArchiveMedia, useClearDefaultMedia, useDeleteMedia, useMediaItem, useRestoreMedia, useSaveMedia, useSetDefaultMedia, MAX_TAGS } from "../../hooks/media";
 import { fmtBytes, fmtDate } from "../../lib/api";
+import useStickyTop from "../../utils/useStickyTop";
 
 const NO_CROP = /^image\/(gif|svg\+xml)$/;           // animated / vector: keep the original file
 const EMPTY = { title: "", altText: "", caption: "", description: "", tags: [] };
@@ -41,6 +42,7 @@ export default function MediaEditor() {
   const location = useLocation();
   const confirm = useConfirm();
   const replaceInput = useRef(null);
+  const leftRef = useRef(null);
 
   const { data: item, isLoading, error, refetch } = useMediaItem(id);
   const [form, setForm] = useState(EMPTY);
@@ -54,6 +56,7 @@ export default function MediaEditor() {
   const clearDefault = useClearDefaultMedia();
   const archive = useArchiveMedia();
   const restore = useRestoreMedia();
+  const stickyTop = useStickyTop(leftRef, [isLoading]);
 
   const save = useSaveMedia({ onSuccess: (data) => { if (!isEdit) navigate("/dashboard/media"); else { setSource(null); rs.clear(); } } });
   const del = useDeleteMedia({ onSuccess: () => navigate("/dashboard/media") });
@@ -177,56 +180,58 @@ export default function MediaEditor() {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {/* ── left: the image ── */}
-        <Card padded={false} className="self-start">
-          <CardHeader icon={ImageIcon} title="Image"
-            description={source ? (resizing ? "Position the picture inside the frame." : "The original file will be uploaded as it is.") : isEdit ? "The image currently in the library." : "Choose the image to add."}
-            actions={source && (
-              <Button size="sm" variant="ghost" leftIcon={X} onClick={() => { setSource(null); rs.clear(); }}>{isEdit ? "Cancel changes" : "Remove"}</Button>
-            )} />
-          <CardBody className="space-y-4">
-            {source ? (
-              <>
-                {!source.existing && (
-                  <Tabs variant="pill" value={fit && canCrop ? "fit" : "original"} onChange={(v) => canCrop && setFit(v === "fit")}
-                    items={[
-                      { value: "fit", label: <span className="inline-flex items-center gap-1.5">Resize to {OUTPUT_WIDTH} × {OUTPUT_HEIGHT}<Badge tone="primary" size="sm">Recommended</Badge></span> },
-                      { value: "original", label: "Keep original" },
-                    ]} />
-                )}
-                {!canCrop && <Alert tone="info">This format (animated GIF, SVG or a type your browser cannot edit) is uploaded as the original file.</Alert>}
-                {resizing ? <ImageResizer src={source.url} state={rs} /> : (
-                  <div className="grid aspect-video w-full place-items-center overflow-hidden rounded-xl bg-surface-2 ring-1 ring-line">
-                    <img src={source.url} alt="" className="max-h-full max-w-full object-contain" />
-                  </div>
-                )}
-              </>
-            ) : isEdit ? (
-              isLoading ? <Skeleton className="aspect-video w-full rounded-xl" /> : (
+        <div ref={leftRef} style={{ top: stickyTop }} className="min-w-0 lg:sticky lg:self-start">
+          <Card padded={false}>
+            <CardHeader icon={ImageIcon} title="Image"
+              description={source ? (resizing ? "Position the picture inside the frame." : "The original file will be uploaded as it is.") : isEdit ? "The image currently in the library." : "Choose the image to add."}
+              actions={source && (
+                <Button size="sm" variant="ghost" leftIcon={X} onClick={() => { setSource(null); rs.clear(); }}>{isEdit ? "Cancel changes" : "Remove"}</Button>
+              )} />
+            <CardBody className="space-y-4">
+              {source ? (
                 <>
-                  <div className="grid aspect-video w-full place-items-center overflow-hidden rounded-xl bg-surface-2 ring-1 ring-line">
-                    <img src={item.url} alt={form.altText} className="max-h-full max-w-full object-contain" />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" leftIcon={Crop} onClick={editExisting} loading={busy}>Edit image</Button>
-                    <Button variant="outline" leftIcon={Replace} onClick={() => replaceInput.current?.click()}>Replace image</Button>
-                    <input ref={replaceInput} type="file" accept={IMAGE_ACCEPT} className="sr-only" tabIndex={-1} onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
-                  </div>
-                  {isWide(item.width, item.height)
-                    ? <RecommendedNote done />
-                    : <Alert tone="warning" title="Not the recommended 16:9">Use “Edit image” to fit it to 1280 × 720 so it looks right on Live and News.</Alert>}
+                  {!source.existing && (
+                    <Tabs variant="pill" value={fit && canCrop ? "fit" : "original"} onChange={(v) => canCrop && setFit(v === "fit")}
+                      items={[
+                        { value: "fit", label: <span className="inline-flex items-center gap-1.5">Resize to {OUTPUT_WIDTH} × {OUTPUT_HEIGHT}<Badge tone="primary" size="sm">Recommended</Badge></span> },
+                        { value: "original", label: "Keep original" },
+                      ]} />
+                  )}
+                  {!canCrop && <Alert tone="info">This format (animated GIF, SVG or a type your browser cannot edit) is uploaded as the original file.</Alert>}
+                  {resizing ? <ImageResizer src={source.url} state={rs} /> : (
+                    <div className="grid aspect-video w-full place-items-center overflow-hidden rounded-xl bg-surface-2 ring-1 ring-line">
+                      <img src={source.url} alt="" className="max-h-full max-w-full object-contain" />
+                    </div>
+                  )}
                 </>
-              )
-            ) : (
-              <>
-                <RecommendedNote />
-                <MediaDropzone onFiles={onFiles} />
-              </>
-            )}
-          </CardBody>
-        </Card>
+              ) : isEdit ? (
+                isLoading ? <Skeleton className="aspect-video w-full rounded-xl" /> : (
+                  <>
+                    <div className="grid aspect-video w-full place-items-center overflow-hidden rounded-xl bg-surface-2 ring-1 ring-line">
+                      <img src={item.url} alt={form.altText} className="max-h-full max-w-full object-contain" />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" leftIcon={Crop} onClick={editExisting} loading={busy}>Edit image</Button>
+                      <Button variant="outline" leftIcon={Replace} onClick={() => replaceInput.current?.click()}>Replace image</Button>
+                      <input ref={replaceInput} type="file" accept={IMAGE_ACCEPT} className="sr-only" tabIndex={-1} onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
+                    </div>
+                    {isWide(item.width, item.height)
+                      ? <RecommendedNote done />
+                      : <Alert tone="warning" title="Not the recommended 16:9">Use “Edit image” to fit it to 1280 × 720 so it looks right on Live and News.</Alert>}
+                  </>
+                )
+              ) : (
+                <>
+                  <RecommendedNote />
+                  <MediaDropzone onFiles={onFiles} />
+                </>
+              )}
+            </CardBody>
+          </Card>
+        </div>
 
         {/* ── right: details + metadata ── */}
-        <div className="space-y-4">
+        <aside className="space-y-4">
           <Card padded={false}>
             <CardHeader title="Image information" actions={meta?.pending && <Badge tone="warning" size="sm">Not saved yet</Badge>} />
             <CardBody className="py-2 sm:py-2">
@@ -320,7 +325,7 @@ export default function MediaEditor() {
               ? <Alert tone="info" title="This image is in use">Stories use this image by reference, so it cannot be deleted yet. To stop anyone using it for new stories, press “Retire image”. To remove it completely, change the image in those stories first (or use “Replace image” so they all show a new one).</Alert>
               : <Button variant="danger-soft" leftIcon={Trash2} onClick={removeImage} loading={del.isPending} block>Delete permanently</Button>
           )}
-        </div>
+        </aside>
       </div>
     </div>
   );

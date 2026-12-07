@@ -10,12 +10,13 @@ import {
   Calendar,
   FileText,
   Activity,
+  Bot
 } from "lucide-react";
 import { getRelativeTime } from "../utils/utils";
 const UpdateStackPanel = ({
   stack_id = "",
   isOpen = false,
-  onClose = () => {},
+  onClose = () => { },
   showOverlay = true,
   closable = true,
   width = "400px",
@@ -69,13 +70,37 @@ const UpdateStackPanel = ({
   };
 
   const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata",
+    return new Date(dateString).toLocaleDateString("en-IN", {
+      timeZone: "Asia/Kolkata",
       year: "numeric",
       month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
     });
+  };
+
+
+  const getActor = (update) => {
+    const user = update.updatedBy;
+
+    // Real user (populated)
+    if (user && typeof user === "object" && (user.username || user.name || user.email)) {
+      return {
+        type: "user",
+        initial: user.name ? user.name.charAt(0).toUpperCase() : null,
+        title: user.username || user.name,
+        subtitle: user.email || "",
+      };
+    }
+
+    // Had a user reference, but that user no longer exists
+    if (update.updatedByModel === "User" && !user) {
+      return { type: "deleted", title: "Deleted User", subtitle: "" };
+    }
+
+    // No user at all → done by the system
+    return { type: "system", title: "System", subtitle: "Automated update" };
   };
 
   useEffect(() => {
@@ -116,9 +141,8 @@ const UpdateStackPanel = ({
 
       {/* Sliding Panel */}
       <div
-        className={`fixed right-0 top-0 h-full bg-surface shadow-2xl transform transition-transform duration-300 ease-in-out ${
-          isOpen ? "translate-x-0" : "translate-x-full"
-        }`}
+        className={`fixed right-0 top-0 h-full bg-surface shadow-2xl transform transition-transform duration-300 ease-in-out ${isOpen ? "translate-x-0" : "translate-x-full"
+          }`}
         style={{ width }}
       >
         <div className="flex flex-col h-full">
@@ -192,94 +216,104 @@ const UpdateStackPanel = ({
               <div className="p-6">
                 {/* Updates List */}
                 <div className="space-y-4">
-                  {updates.map((update, index) => (
-                    <div
-                      key={index}
-                      className="bg-surface border border-line rounded-lg p-4 hover:shadow-md transition-shadow"
-                    >
-                      <div className="flex items-start gap-3">
-                        {/* Avatar */}
-                        <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-paper text-sm font-medium flex-shrink-0">
-                          {update.updatedBy?.name ? (
-                            update.updatedBy.name.charAt(0).toUpperCase()
-                          ) : (
-                            <User className="w-4 h-4" />
-                          )}
-                        </div>
+                  {updates.map((update, index) => {
+                    const actor = getActor(update);
+                    const isSystem = actor.type === "system";
 
-                        <div className="flex-1 min-w-0">
-                          {/* Header */}
-                          <div className="flex items-start justify-between mb-2">
-                            <div>
-                              <div className="font-medium text-fg text-sm">
-                                {update.updatedBy?.username || "Unknown User"}
-                              </div>
-                              <div className="text-xs text-fg-subtle">
-                                {update.updatedBy?.email || "No email"}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 text-xs text-fg-subtle">
-                              <Clock className="w-3 h-3" />
-                              {getRelativeTime(update.updatedAt)}
-                            </div>
+                    return (
+                      <div
+                        key={update._id || index}
+                        className="bg-surface border border-line rounded-lg p-4 hover:shadow-md transition-shadow"
+                      >
+                        <div className="flex items-start gap-3">
+                          {/* Avatar */}
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-medium flex-shrink-0 ${isSystem
+                                ? "bg-surface-2 text-fg-muted border border-line"
+                                : "bg-primary text-paper"
+                              }`}
+                          >
+                            {isSystem ? (
+                              <Bot className="w-4 h-4" />
+                            ) : actor.initial ? (
+                              actor.initial
+                            ) : (
+                              <User className="w-4 h-4" />
+                            )}
                           </div>
 
-                          {/* Changes */}
-                          {update.changes && (
-                            <div className="bg-surface-2 rounded-lg p-3 mb-2">
-                              <h4 className="font-medium text-fg text-xs mb-2 flex items-center gap-1">
-                                <Activity className="w-3 h-3 text-primary" />
-                                Changes
-                              </h4>
-                              <div className="text-xs space-y-1">
-                                {typeof update.changes === "object" ? (
-                                  Object.entries(update.changes).map(
-                                    ([key, value]) => (
-                                      <div
-                                        key={key}
-                                        className="flex items-center justify-between py-1 px-2 bg-surface rounded border border-line"
-                                      >
-                                        <span className="text-fg-muted capitalize">
-                                          {key
-                                            .replace(/([A-Z])/g, " $1")
-                                            .trim()}
-                                          :
-                                        </span>
-                                        <span className="text-fg font-mono bg-surface-2 px-1 py-0.5 rounded text-xs">
-                                          {String(value)}
-                                        </span>
-                                      </div>
-                                    )
-                                  )
-                                ) : (
-                                  <div className="p-2 bg-surface rounded border border-line">
-                                    <span className="text-fg text-xs">
-                                      {String(update.changes)}
-                                    </span>
-                                  </div>
+                          <div className="flex-1 min-w-0">
+                            {/* Header */}
+                            <div className="flex items-start justify-between mb-2">
+                              <div>
+                                <div className="font-medium text-fg text-sm">{actor.title}</div>
+                                {actor.subtitle && (
+                                  <div className="text-xs text-fg-subtle">{actor.subtitle}</div>
                                 )}
                               </div>
+                              <div className="flex items-center gap-1 text-xs text-fg-subtle">
+                                <Clock className="w-3 h-3" />
+                                {getRelativeTime(update.updatedAt)}
+                              </div>
                             </div>
-                          )}
 
-                          {/* Description */}
-                          {update.description && (
-                            <div className="p-3 bg-primary-soft rounded-lg border border-primary/30 mb-2">
-                              <p className="text-fg-muted text-xs leading-relaxed">
-                                {update.description}
-                              </p>
+                            {/* Changes */}
+                            {update.changes && (
+                              <div className="bg-surface-2 rounded-lg p-3 mb-2">
+                                <h4 className="font-medium text-fg text-xs mb-2 flex items-center gap-1">
+                                  <Activity className="w-3 h-3 text-primary" />
+                                  Changes
+                                </h4>
+                                <div className="text-xs space-y-1">
+                                  {typeof update.changes === "object" ? (
+                                    Object.entries(update.changes).map(
+                                      ([key, value]) => (
+                                        <div
+                                          key={key}
+                                          className="flex items-center justify-between py-1 px-2 bg-surface rounded border border-line"
+                                        >
+                                          <span className="text-fg-muted capitalize">
+                                            {key
+                                              .replace(/([A-Z])/g, " $1")
+                                              .trim()}
+                                            :
+                                          </span>
+                                          <span className="text-fg font-mono bg-surface-2 px-1 py-0.5 rounded text-xs">
+                                            {String(value)}
+                                          </span>
+                                        </div>
+                                      )
+                                    )
+                                  ) : (
+                                    <div className="p-2 bg-surface rounded border border-line">
+                                      <span className="text-fg text-xs">
+                                        {String(update.changes)}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Description */}
+                            {update.description && (
+                              <div className="p-3 bg-primary-soft rounded-lg border border-primary/30 mb-2">
+                                <p className="text-fg-muted text-xs leading-relaxed">
+                                  {update.description}
+                                </p>
+                              </div>
+                            )}
+
+                            {/* Full Timestamp */}
+                            <div className="flex items-center gap-1 text-xs text-fg-faint">
+                              <Calendar className="w-3 h-3" />
+                              {formatDate(update.updatedAt)}
                             </div>
-                          )}
-
-                          {/* Full Timestamp */}
-                          <div className="flex items-center gap-1 text-xs text-fg-faint">
-                            <Calendar className="w-3 h-3" />
-                            {formatDate(update.updatedAt)}
                           </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -313,11 +347,10 @@ const UpdateStackPanel = ({
                           <button
                             key={page}
                             onClick={() => handlePageChange(page)}
-                            className={`px-2 py-1 rounded text-xs font-medium transition-colors ${
-                              pagination.page === page
-                                ? "bg-primary text-paper"
-                                : "text-fg-muted hover:bg-surface-2"
-                            }`}
+                            className={`px-2 py-1 rounded text-xs font-medium transition-colors ${pagination.page === page
+                              ? "bg-primary text-paper"
+                              : "text-fg-muted hover:bg-surface-2"
+                              }`}
                           >
                             {page}
                           </button>
