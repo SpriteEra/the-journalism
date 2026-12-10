@@ -808,38 +808,52 @@ export const getShortVideos = tryCatch(async (req, res) => {
 
 
 const bylineQ = (id) => ({ $or: [{ credit: id }, { author: id, credit: null }] });
+
+const SLUG_RE = /^[a-z0-9-]{1,60}$/;
+const AUTHOR_FILTER = { isDeleted: { $ne: true }, is_blocked: { $ne: true } };
+
+// current slug first; if not found, check old slugs so the old URL can redirect
+const findAuthorBySlug = async (slug, select) => {
+    const current = await User.findOne({ usernameSlug: slug, ...AUTHOR_FILTER })
+        .select(`usernameSlug ${select}`).lean();
+    if (current) return { user: current };
+
+    const old = await User.findOne({ previousSlugs: slug, ...AUTHOR_FILTER })
+        .select('usernameSlug').lean();
+    if (old) return { redirectTo: old.usernameSlug };
+
+    return {};
+};
+
 // author
 export const getAuthorPublic = tryCatch(async (req, res) => {
-    const username = String(req.params.username || '').trim().toLowerCase();
 
-    if (!/^[\w.-]{3,30}$/.test(username))
+    const slug = String(req.params.username || '').trim().toLowerCase();      // CHANGED: renamed
+
+    if (!SLUG_RE.test(slug))                                                   // CHANGED: slug regex
         throw new ErrorHandler(404, 'Author not found');
 
-    const data = await cached(`author:${username}`, 120, async () => {
-        const u = await User.findOne(
-            {
-                username: new RegExp(`^${username}$`, 'i'),
-                isDeleted: { $ne: true },
-                is_blocked: { $ne: true }
-            }
-        )
-            .select('username fullName profile about designation location social createdAt')
-            .lean();
+    const data = await cached(`author:${slug}`, 120, async () => {             // CHANGED: cache key
+        // CHANGED: the whole RegExp query is replaced by the helper
+        const { user: u, redirectTo } = await findAuthorBySlug(
+            slug,
+            'username fullName profile about designation location social createdAt'
+        );
 
+        if (redirectTo) return { redirect: true, slug: redirectTo };           // NEW
         if (!u || !u.about)
             return null;
         const published = await News.countDocuments({ ...PUBLIC_Q, $and: [bylineQ(u._id)] });
 
-
         const name = u.fullName || u.username;
 
-        const url = `${(seoConfig.siteUrl() || '').replace(/\/$/, '')}/author/${u.username}`;
+        const url = `${(seoConfig.siteUrl() || '').replace(/\/$/, '')}/author/${u.usernameSlug}`;   // CHANGED
 
         const site = seoConfig.siteName?.() || '';
 
         const sameAs = Object.values(u.social || {}).filter(Boolean);
         return {
-            author: { username: u.username, name, photo: u.profile, about: u.about, designation: u.designation, location: u.location, social: u.social, joined: u.createdAt, published },
+            author: { username: u.usernameSlug, name, photo: u.profile, about: u.about, designation: u.designation, location: u.location, social: u.social, joined: u.createdAt, published },   // CHANGED: username -> u.usernameSlug
             seo: {
                 title: `${name}${u.designation ? ` - ${u.designation}` : ''}${site ? ` | ${site}` : ''}`.slice(0, 120),
                 description: u.about.slice(0, 160), image: u.profile, url,
@@ -848,37 +862,42 @@ export const getAuthorPublic = tryCatch(async (req, res) => {
         };
     });
     if (!data) throw new ErrorHandler(404, 'Author not found');
+
+    if (data.redirect) {                                                       // NEW
+        setPublicCache(res, 120);
+        return res.status(200).json({ success: true, redirect: true, slug: data.slug });
+    }
+
     setPublicCache(res, 120);
     return res.status(200).json({ success: true, ...data });
 });
 
-
 export const getAuthorNews = tryCatch(async (req, res) => {
-    const username = String(req.params.username || '').trim().toLowerCase();
 
-    if (!/^[\w.-]{3,30}$/.test(username))
+    const slug = String(req.params.username || '').trim().toLowerCase();       // CHANGED
+
+    if (!SLUG_RE.test(slug))                                                   // CHANGED
         throw new ErrorHandler(404, 'Author not found');
 
     const page = clampInt(req.query.page, 1, 1, 100000);
     const limit = clampInt(req.query.limit, 12, 1, 50);
 
-    const author = await cached(`author-id:${username}`, 120, async () => {
-        const u = await User.findOne(
-            {
-                username: new RegExp(`^${username}$`, 'i'),
-                isDeleted: { $ne: true },
-                is_blocked: { $ne: true }
-            })
-            .select('_id about')
-            .lean();
+    const author = await cached(`author-id:${slug}`, 120, async () => {        // CHANGED
+        const { user: u, redirectTo } = await findAuthorBySlug(slug, '_id about');   // CHANGED
+        if (redirectTo) return { redirect: true, slug: redirectTo };           // NEW
         return u?.about ? { id: String(u._id) } : null;
     });
     if (!author) throw new ErrorHandler(404, 'Author not found');
 
-    const rows = await News.find({ ...PUBLIC_Q, $and: [bylineQ(author.id)] })
-        .sort({ post_time: -1, _id: -1 }).skip((page - 1) * limit).limit(limit + 1) // one extra row tells us if there is a next page
-        .select('news_id slug primaryRoute.slug title seo.metaTitle description banner location post_time isVideo tags -_id')
+    if (author.redirect) {                                                     // NEW
+        setPublicCache(res, 120);
+        return res.status(200).json({ success: true, redirect: true, slug: author.slug });
+    }
 
+    // everything below is unchanged
+    const rows = await News.find({ ...PUBLIC_Q, $and: [bylineQ(author.id)] })
+        .sort({ post_time: -1, _id: -1 }).skip((page - 1) * limit).limit(limit + 1)
+        .select('news_id slug primaryRoute.slug title seo.metaTitle description banner location post_time isVideo tags -_id')
         .populate({ path: 'tags', select: 'title slug -_id' }).lean();
 
     setPublicCache(res, 30);

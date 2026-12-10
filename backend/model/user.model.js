@@ -5,14 +5,17 @@ import jwt from 'jsonwebtoken'
 import crypto from 'crypto'
 import Role from './role.model.js'
 import { DEFAULT_ROLE } from '../config/permissions.js'
+import { generateSlug } from '../utils/slug.js';
 const userSchema = new mongoose.Schema({
     username: {
         type: String,
         required: [true, "Please provide a username"],
         unique: true,
         maxLength: [30, "Your username cannot exceed 30 characters"],
-        minLength: [3, "Your username must be at least 4 characters long"],
+        minLength: [3, "Your username must be at least 3 characters long"],
     },
+    usernameSlug: { type: String, unique: true, sparse: true, lowercase: true },
+    previousSlugs: { type: [String], default: [], index: true },   // old author URLs, used for redirects
     fullName: {
         type: String,
         default: '',
@@ -128,6 +131,31 @@ userSchema.pre('validate', async function () {
     else if (!role.isActive) this.invalidate('role', `Role "${this.role}" is disabled`);
 });
 
+userSchema.pre('validate', async function () {
+    // partially loaded doc (.select(...) without these fields): don't touch the slug
+    if (!this.isSelected('username') || !this.isSelected('usernameSlug') || !this.isSelected('previousSlugs')) return;
+
+    // nothing changed and a slug already exists
+    if (!this.isNew && !this.isModified('username') && this.usernameSlug) return;
+
+    const base = generateSlug(this.username) || 'author';
+    let slug = base, n = 1;
+
+    while (await this.constructor.exists({ usernameSlug: slug, _id: { $ne: this._id } })) {
+        slug = `${base}-${++n}`;
+    }
+
+    if (slug === this.usernameSlug) return;   // e.g. only the case of the username changed
+
+    // remember the old slug so the old URL can redirect
+    if (this.usernameSlug && !this.previousSlugs.includes(this.usernameSlug)) {
+        this.previousSlugs.push(this.usernameSlug);
+    }
+    // if the user renames back to an old name, it's no longer "previous"
+    this.previousSlugs = this.previousSlugs.filter(s => s !== slug);
+
+    this.usernameSlug = slug;
+});
 
 userSchema.pre('save', async function () {
     // (the old hook called next() and then hashed anyway -re-hashing an already hashed password)

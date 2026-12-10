@@ -5,7 +5,7 @@ import ArticleTopics from '@/components/article/ArticleTopics';
 import AuthorCard from '@/components/article/AuthorCard';
 import ReadBeacon from '@/components/article/ReadBeacon';
 import ShareActions, { FollowOnGoogle } from '@/components/article/ShareActions';
-import { formatDate } from '@/utils/util';
+import { formatDate, generateSlug } from '@/utils/util';
 import Link from 'next/link';
 import React from 'react'
 const article = {
@@ -69,7 +69,7 @@ const page = () => {
                                     <div className="flex items-stretch gap-3">
                                         <span className="w-1 shrink-0 bg-primary" aria-hidden />
                                         <div>
-                                            <Link href={author.href} className="text-xl font-bold leading-normal text-black hover:text-primary lg:text-[22px]">
+                                            <Link href={generateSlug(author.href)} className="text-xl font-bold leading-normal text-black hover:text-primary lg:text-[22px]">
                                                 {author.name}
                                             </Link>
 

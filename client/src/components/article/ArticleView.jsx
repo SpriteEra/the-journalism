@@ -12,7 +12,7 @@ import LatestNews from "@/components/LatestNews";
 import { getRelatedNews } from "@/lib/data";
 import { categoryPath, topicPath, jsonLdList } from "@/lib/adapters";
 import { googleSourceUrl } from "@/lib/site";
-import { formatDate } from "@/utils/util";
+import { formatDate, generateSlug } from "@/utils/util";
 import Link from "next/link";
 import AuthorCard from "./AuthorCard";
 import NewsCard from "../common/NewsCard";
@@ -85,7 +85,7 @@ export default async function ArticleView({ data }) {
                   <div className="flex items-stretch gap-3">
                     <span className="w-1 shrink-0 bg-primary" aria-hidden />
                     <div>
-                      <Link href={`/author/${article.author.username}`} className="text-xl font-bold leading-normal text-black hover:text-primary lg:text-[22px]">
+                      <Link href={`/author/${generateSlug(article.author.username)}`} className="text-xl font-bold leading-normal text-black hover:text-primary lg:text-[22px]">
                         {article.author.fullName}
                       </Link>
                       {article.author.designation && <p className="-mt-1 text-xs font-medium leading-normal text-black">{article.author.designation}</p>}
@@ -123,9 +123,9 @@ export default async function ArticleView({ data }) {
       <aside className="relative min-h-50 space-y-3.5 pt-3 lg:col-span-2 lg:pt-9">
         <div className="sticky top-3 space-y-6">
           <SideAds />
-        </div>
-        <div className="sticky top-70 space-y-6">
-          <LatestNews title="इन्हे भी पढ़े" />
+          <div className="sticky top-70 space-y-6">
+            <LatestNews title="इन्हे भी पढ़े" />
+          </div>
         </div>
       </aside>
     </div>

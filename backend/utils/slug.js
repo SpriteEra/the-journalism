@@ -1,5 +1,5 @@
 import translate from 'translate-google';
-
+import slugify from "slugify";
 const basic = (s) => String(s || '')
     .trim()
     .toLowerCase()
@@ -38,3 +38,13 @@ export const parseJSON = (value, fallback) => {
 };
 
 export const toBool = (v, fallback = false) => (v === undefined ? fallback : v === true || v === 'true');
+
+export const generateSlug = (value) => {
+    if (!value) return "";
+
+    return slugify(value, {
+        lower: true,
+        strict: true,
+        trim: true,
+    });
+};

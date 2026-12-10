@@ -1,18 +1,6 @@
 import Link from "next/link";
-import Image from "next/image";
-
-/**
- * "About the author" card: round avatar, small label, name, short bio.
- *
- * Props
- *  - author {
- *      name, bio?, image?, href?   (href makes the name a link)
- *    }
- *  - label      small text above the name (default "लेखक के बारे में")
- *  - className  extra classes for the card
- *
- * Mobile: avatar on top of the text. From sm up: avatar left, text right.
- */
+import Image from "next/image"
+import { generateSlug } from "@/utils/util";
 
 const AuthorCard = ({ author, label = "लेखक के बारे में", className = "" }) => {
     if (!author || !author.fullName) return null;
@@ -38,7 +26,7 @@ const AuthorCard = ({ author, label = "लेखक के बारे मे�
                 <p className="text-xs lg:text-[15px]">{label}</p>
 
 
-                <Link href={`/author/${username}`} className={`text-2xl font-bold leading-normal text-black lg:text-3xl block transition-colors hover:text-primary`}>
+                <Link href={`/author/${generateSlug(username)}`} className={`text-2xl font-bold leading-normal text-black lg:text-3xl block transition-colors hover:text-primary`}>
                     {fullName}
                 </Link>
                 {designation && <p className="-mt-1 text-xs font-medium leading-normal text-primary">{designation}</p>}

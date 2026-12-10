@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import { Globe, MapPin } from "lucide-react";
-import ArticleBreadCrumb from "@/components/article/ArticleBreadCrumb";
 import JsonLd from "@/components/common/JsonLd";
 import Img from "@/components/common/Img";
 import Pagination from "@/components/common/Pagination";
