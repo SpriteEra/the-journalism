@@ -14,7 +14,7 @@ import {
   Lightbulb,
 } from "lucide-react";
 import { tools } from "../utils/EditorTools.jsx";
-import { EditorContext } from "../pages/news/CreateNews.jsx";
+// import { EditorContext } from "../pages/news/CreateNews.jsx";
 import { truncate } from "../utils/utils.js";
 import toast from "react-hot-toast";
 import InputFields from "../utils/InputFields.jsx";
@@ -23,6 +23,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import httpClient from "../api/httpClient.js";
 import { useSelector } from "react-redux";
 import { handleImageError } from "../utils/imageError.js";
+import { EditorContext } from "../context/EditorContext.js";
+import { clearLocalDraft, loadLocalDraft, saveLocalDraft } from "../lib/draftStore.js";
 const Todaydate = new Date().toISOString().split("T")[0];
 
 function base64ToFile(base64String, fileName) {
@@ -39,12 +41,13 @@ function base64ToFile(base64String, fileName) {
 
 const BlogEditor = () => {
   const navigate = useNavigate();
-  let { news_id } = useParams();
+  const { news_id } = useParams();
+  const mode = news_id ? "edit" : "create";   // replaces query.get("mode")
   const queryClient = useQueryClient();
   const { user } = useSelector((state) => state.user);
-
+  const [liveHasContent, setLiveHasContent] = useState(null); // null = editor not touched yet
   const query = new URLSearchParams(window.location.search);
-  const mode = query.get("mode");
+  // const mode = query.get("mode");
   const page = query.get("page");
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreview, setVideoPreview] = useState(null);
@@ -178,7 +181,7 @@ const BlogEditor = () => {
     const updatedBlog = { ...blog, isVideo: !isVideo };
     // Optional: Clear video when hiding the section
     setBlog(updatedBlog);
-    localStorage.setItem("blog", JSON.stringify(updatedBlog));
+    saveLocalDraft(news_id, updatedBlog);
     setHasChanges(true);
     if (showVideo && videoFile) {
       handleRemoveVideo();
@@ -188,7 +191,7 @@ const BlogEditor = () => {
     if (blog) {
       setVideoPreview(blog.video);
     }
-    const savedBlog = JSON.parse(localStorage.getItem("blog"));
+    const savedBlog = loadLocalDraft(news_id, blog.contentUpdatedAt || blog.updatedAt);
     if (savedBlog) {
       // Convert base64 back to File if it exists
       if (savedBlog.banner?.base64) {
@@ -199,7 +202,8 @@ const BlogEditor = () => {
         );
         savedBlog.banner.file = file;
       }
-      setBlog(normalizeBlog(savedBlog));
+      const normalized = normalizeBlog(savedBlog);
+      if (normalized) setBlog(normalized);
       if (savedBlog?.video) {
         setVideoPreview(savedBlog?.video);
       }
@@ -217,7 +221,15 @@ const BlogEditor = () => {
         data: initialData,
         tools: tools,
         placeholder: "Let's write an awesome news",
-        onChange: () => setHasChanges(true),
+        onChange: async () => {
+          setHasChanges(true);
+          try {
+            const data = await editor.save();
+            setLiveHasContent(
+              data.blocks.some((b) => b.data && Object.values(b.data).some(Boolean))
+            );
+          } catch { /* ignore */ }
+        },
         onReady: () => {
           const undo = new Undo({
             editor,
@@ -250,7 +262,7 @@ const BlogEditor = () => {
         textEditor.save().then((data) => {
           const updatedBlog = { ...blog, content: data };
           setBlog(updatedBlog);
-          localStorage.setItem("blog", JSON.stringify(updatedBlog));
+          saveLocalDraft(news_id, updatedBlog);
 
           // Send auto-save request to server
           // axios.post(import.meta.env.VITE_SERVER_DOMAIN + "/create-news", {
@@ -339,7 +351,7 @@ const BlogEditor = () => {
     // the story keeps a REFERENCE to the library image (bannerMedia = its id); `banner` is only the url copy for previews
     const updatedBlog = { ...blog, banner: pick?.url || "", bannerMedia: pick?._id || "", imageRef: pick ? pick.caption || "" : "" };
     setBlog(updatedBlog);
-    localStorage.setItem("blog", JSON.stringify(updatedBlog));
+    saveLocalDraft(news_id, updatedBlog);
     setHasChanges(true);
   };
 
@@ -353,14 +365,14 @@ const BlogEditor = () => {
     input.style.height = input.scrollHeight + "px";
     const updatedBlog = { ...blog, title: input.value };
     setBlog(updatedBlog);
-    localStorage.setItem("blog", JSON.stringify(updatedBlog));
+    saveLocalDraft(news_id, updatedBlog);
     setHasChanges(true);
   };
   const handleImageCaptionChange = (e) => {
     let input = e.target;
     const updatedBlog = { ...blog, imageRef: input.value };
     setBlog(updatedBlog);
-    localStorage.setItem("blog", JSON.stringify(updatedBlog));
+    saveLocalDraft(news_id, updatedBlog);
     setHasChanges(true);
   };
 
@@ -383,7 +395,7 @@ const BlogEditor = () => {
               }?${queryParams.toString()}`;
             window.history.replaceState(null, "", newUrl);
             setEditorState("publish");
-            localStorage.setItem("blog", JSON.stringify(updatedBlog));
+            saveLocalDraft(news_id, updatedBlog);
           } else {
             return toast.error("Write Something in your news to publish it");
           }
@@ -435,16 +447,16 @@ const BlogEditor = () => {
         formData.append("sendNotification", sendNotification);
         formData.append("draft", "true");
         formData.append("id", news_id);
+        if (mode === "edit") formData.append("intent", "draft");
 
-        httpClient
-          .post("create-news", formData, {
-            headers: { "Content-Type": "multipart/form-data" },
-          })
+        const endpoint = mode === "edit" ? "update-news" : "create-news";
+
+        httpClient.post(endpoint, formData, { headers: { "Content-Type": "multipart/form-data" } })
           .then(() => {
             e.target.classList.remove("disable");
             toast.dismiss(loadingToast);
             toast.success("Saved as Draft successfully");
-            localStorage.removeItem("blog");
+            clearLocalDraft(news_id);
             navigate("/dashboard/draft-news");
             queryClient.invalidateQueries({
               queryKey: ["news"], // Will match all with prefix ['event-news', ...]
@@ -461,14 +473,15 @@ const BlogEditor = () => {
 
   const handleResetEditor = (e) => {
     e.preventDefault();
-    localStorage.removeItem("blog");
+    clearLocalDraft(news_id);
     window.location.reload();
   };
 
   // ---- UI-only helpers (no API / handler changes) ----
   const TITLE_IDEAL_MAX = 100;
   const titleLength = title?.length || 0;
-  const hasContent = !!content?.blocks?.length;
+  const contentDoc = Array.isArray(content) ? content[0] : content;
+  const hasContent = liveHasContent ?? !!contentDoc?.blocks?.length;
   const videoPending = !!videoFile && !isUploading;
 
   const checklist = [

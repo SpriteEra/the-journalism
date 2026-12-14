@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, ArrowLeft, CalendarClock, Check, CircleAlert, Eye, FileClock, ImageIcon, Info, Link2, Lock, MapPin, Send, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import httpClient from "../api/httpClient.js";
-import { EditorContext } from "../pages/news/CreateNews.jsx";
+// import { EditorContext } from "../pages/news/CreateNews.jsx";
 import { TagPicker, TaxonomyFields } from "./taxonomy/TaxonomyFields.jsx";
 import KeywordsField, { addKeywords, normalizeKeywords } from "./news/KeywordsField.jsx";
 import NewsPreview from "./news/NewsPreview.jsx";
@@ -26,6 +26,7 @@ import { handleImageError } from "../utils/imageError.js";
 import { Alert, Badge, Button, Card, CardHeader, Field, InfoTip, Input, Switch, Textarea, useConfirm } from "./ui";
 import { cn } from "../lib/cn";
 import { makeSlug, onSlugInput, uniqueSlug } from "../lib/slug.js";
+import { EditorContext, useEditor } from "../context/EditorContext.js";
 
 const CHAR_LIMIT = 400;
 const TOPIC_LIMIT = 15;
@@ -115,14 +116,15 @@ const PublishForm = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { news_id } = useParams();
+  const mode = news_id ? "edit" : "create";   // replaces query.get("mode")
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const { can, user, isSuper } = usePermission();
   const query = new URLSearchParams(window.location.search);
-  const mode = query.get("mode");
+  // const mode = query.get("mode");
   const type = query.get("type");
 
-  const { blog, setBlog, setEditorState, setHasChanges, setTextEditor } = useContext(EditorContext);
+  const { blog, setBlog, setEditorState, setHasChanges, setTextEditor } = useEditor();
   const { banner, title, tags, keywords, description, content, is_literature, category, subCategory, state, district, location, post_time, sendNotification, imageRef, video, isVideo, ref_reporter, aiGeneratedTags } = blog;
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -179,9 +181,9 @@ const PublishForm = () => {
 
   // autosave a local copy (survives a refresh / crash)
   useEffect(() => {
-    const id = setInterval(() => { try { localStorage.setItem("blog", JSON.stringify(blog)); } catch { /* storage full */ } }, 5000);
+    const id = setInterval(() => saveLocalDraft(news_id, blog), 5000);
     return () => clearInterval(id);
-  }, [blog]);
+  }, [blog, news_id]);
 
   // ── checklist ──
   const checks = useMemo(() => [
@@ -288,7 +290,7 @@ const PublishForm = () => {
 
   const leave = (to) => {
     ["news", "news-counts", "review-queue", "featured-current"].forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
-    localStorage.removeItem("blog");
+    clearLocalDraft(news_id);
     navigate(to);
   };
 

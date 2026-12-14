@@ -8,6 +8,11 @@ import { normalizeBlog } from "../../components/taxonomy/TaxonomyFields.jsx";
 import usePermission from "../../hooks/usePermission.js";
 import { Alert, Button } from "../../components/ui";
 import { Link } from "react-router-dom";
+import ErrorBoundary from "../../components/ErrorBoundary.jsx";
+import { EditorContext } from "../../context/EditorContext.js";
+import { pruneDrafts } from "../../lib/draftStore.js";
+
+
 const Todaydate = new Date().toISOString().split("T")[0];
 const blogStructure = {
   title: "",
@@ -42,7 +47,7 @@ const blogStructure = {
   aiGeneratedTags: [],
 };
 
-export const EditorContext = createContext({});
+// export const EditorContext = createContext({});
 const CreateNews = () => {
   let { news_id } = useParams();
   const [blog, setBlog] = useState(blogStructure);
@@ -73,6 +78,8 @@ const CreateNews = () => {
       .catch((err) => setLoadError(err?.response?.data?.error || err.message || "Could not load this story."))
       .finally(() => setLoading(false));
   }, [news_id]);
+
+  useEffect(() => { pruneDrafts(); }, []);
 
   // archived news is edit-only and has its own permission (the server checks it again on save)
   if (loadError) {
@@ -111,7 +118,15 @@ const CreateNews = () => {
       ) : editorState === "editor" ? (
         <BlogEditor />
       ) : (
-        <PublishForm />
+        <ErrorBoundary
+          key={editorState}
+          onBack={() => {
+            setEditorState("editor");
+            setTextEditor((p) => ({ ...p, isReady: false }));
+          }}
+        >
+          <PublishForm />
+        </ErrorBoundary>
       )}
     </EditorContext.Provider>
   );

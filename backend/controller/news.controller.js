@@ -611,6 +611,27 @@ export const createNewsByReporter = tryCatch(async (req, res) => {
         })();
     }
 });
+const isEmpty = (v) =>
+    v === undefined || v === null || v === '' ||
+    (Array.isArray(v) && v.length === 0) ||
+    (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && Object.keys(v).length === 0);
+
+const stable = (val) => {
+    if (Array.isArray(val)) return val.map(stable).filter((x) => !isEmpty(x));
+    if (val && typeof val === 'object' && !(val instanceof Date)) {
+        const o = val.toObject?.() ?? val;
+        const out = {};
+        Object.keys(o).sort().forEach((k) => {
+            if (k === '_id' || k === 'id' || k === '__v') return;
+            const v = stable(o[k]);
+            if (!isEmpty(v)) out[k] = v;
+        });
+        return out;
+    }
+    return val;
+};
+
+const sameSeo = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 
 // ───────────────────────── update ─────────────────────────
 export const updateNewsByReporter = tryCatch(async (req, res) => {
@@ -746,7 +767,10 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
         if (!req.can(P.NEWS_FEATURE)) throw new ErrorHandler(403, `Missing permission: ${P.NEWS_FEATURE}`);
         updateData['featured.isFeatured'] = false; changes.push('Removed from featured');
     }
-    if (seoInput && JSON.stringify(seoInput) !== JSON.stringify(news.seo?.toObject?.() ?? news.seo ?? {})) { updateData.seo = seoInput; changes.push('SEO settings updated'); }
+    if (seoInput && !sameSeo(seoInput, news.seo)) {
+        updateData.seo = seoInput;
+        changes.push('SEO settings updated');
+    }
     if (b.isVideo !== undefined && videoFlag !== news.isVideo) { updateData.isVideo = videoFlag; changes.push(`isVideo status changed to ${videoFlag}`); }
     if (b.is_literature !== undefined && toBool(b.is_literature) !== news.is_literature) { updateData.is_literature = toBool(b.is_literature); changes.push(`Literature status changed to ${toBool(b.is_literature) ? 'Yes' : 'No'}`); }
     if (b.video !== undefined && b.video !== news.video) { updateData.video = b.video; changes.push('Video updated'); }
