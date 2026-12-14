@@ -1,4 +1,3 @@
-import { normalizeBlog } from "./taxonomy/TaxonomyFields.jsx";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import EditorJS from "@editorjs/editorjs";
@@ -14,7 +13,6 @@ import {
   Lightbulb,
 } from "lucide-react";
 import { tools } from "../utils/EditorTools.jsx";
-// import { EditorContext } from "../pages/news/CreateNews.jsx";
 import { truncate } from "../utils/utils.js";
 import toast from "react-hot-toast";
 import InputFields from "../utils/InputFields.jsx";
@@ -22,10 +20,8 @@ import MediaImageField from "./media/MediaImageField.jsx";
 import { useQueryClient } from "@tanstack/react-query";
 import httpClient from "../api/httpClient.js";
 import { useSelector } from "react-redux";
-import { handleImageError } from "../utils/imageError.js";
 import { EditorContext } from "../context/EditorContext.js";
-import { clearLocalDraft, loadLocalDraft, saveLocalDraft } from "../lib/draftStore.js";
-const Todaydate = new Date().toISOString().split("T")[0];
+import { clearLocalDraft } from "../lib/draftStore.js";
 
 function base64ToFile(base64String, fileName) {
   const arr = base64String.split(",");
@@ -42,19 +38,52 @@ function base64ToFile(base64String, fileName) {
 const BlogEditor = () => {
   const navigate = useNavigate();
   const { news_id } = useParams();
-  const mode = news_id ? "edit" : "create";   // replaces query.get("mode")
+  const mode = news_id ? "edit" : "create";
   const queryClient = useQueryClient();
   const { user } = useSelector((state) => state.user);
   const [liveHasContent, setLiveHasContent] = useState(null); // null = editor not touched yet
-  const query = new URLSearchParams(window.location.search);
-  // const mode = query.get("mode");
-  const page = query.get("page");
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreview, setVideoPreview] = useState(null);
   const [showVideo, setShowVideo] = useState(false);
   const undoRef = useRef(null);
+  const flushTimer = useRef(null);
 
   const [isUploading, setIsUploading] = useState(false);
+
+  const {
+    blog,
+    blog: {
+      banner,
+      bannerMedia,
+      title,
+      tags,
+      ref_reporter,
+      description,
+      content,
+      category,
+      subCategory,
+      state,
+      district,
+      location,
+      breaking_news,
+      sendNotification,
+      imageRef,
+      video,
+      isVideo,
+      is_literature,
+      status,
+    },
+    setBlog,
+    textEditor,
+    setTextEditor,
+    setEditorState,
+    setHasChanges,
+  } = useContext(EditorContext);
+
+  const isNewStory = mode !== "edit";
+  const isDraftStory = !isNewStory && (status === "DRAFT" || status === "REJECTED");
+  const canDraft = isNewStory || isDraftStory;
+
   const handleVideoChange = async (e) => {
     const file = e.target.files[0];
 
@@ -75,10 +104,6 @@ const BlogEditor = () => {
 
   const handleUpload = async () => {
     try {
-      if (video) {
-        // implement delete here if needed
-      }
-
       if (!videoFile) {
         toast.error("Please select a video file first.");
         return;
@@ -113,9 +138,8 @@ const BlogEditor = () => {
         setVideoFile(null);
         setIsUploading(false);
         setVideoPreview(data?.url);
-        const updatedBlog = { ...blog, video: data?.url };
         setHasChanges(true);
-        setBlog(updatedBlog);
+        setBlog((p) => ({ ...p, video: data?.url }));
         toast.success("Video uploaded successfully!");
       } else {
         toast.error(data?.message || "Upload failed");
@@ -134,114 +158,49 @@ const BlogEditor = () => {
   const handleRemoveVideo = () => {
     setVideoFile(null);
     setVideoPreview(null);
-    const updatedBlog = { ...blog, video: "" };
     setHasChanges(true);
-    setBlog(updatedBlog);
+    setBlog((p) => ({ ...p, video: "" }));
     // Clear the file input
-    document.getElementById("uploadVideo").value = "";
+    const input = document.getElementById("uploadVideo");
+    if (input) input.value = "";
   };
 
-  let {
-    blog,
-    blog: {
-      banner,
-      bannerMedia,
-      title,
-      tags,
-      ref_reporter,
-      description,
-      content,
-      category,
-      subCategory,
-      state,
-      district,
-      location,
-      breaking_news,
-      sendNotification,
-      imageRef,
-      video,
-      isVideo,
-      is_literature,
-      status,
-    },
-    setBlog,
-    textEditor,
-    setTextEditor,
-    setEditorState,
-    hasChanges,
-
-    setHasChanges,
-  } = useContext(EditorContext);
-  const isNewStory = mode !== "edit";
-  const isDraftStory = !isNewStory && (status === "DRAFT" || status === "REJECTED");
-  const canDraft = isNewStory || isDraftStory;
-
-  const handleToggleVideo = () => {
-    setShowVideo(!showVideo);
-    const updatedBlog = { ...blog, isVideo: !isVideo };
-    // Optional: Clear video when hiding the section
-    setBlog(updatedBlog);
-    saveLocalDraft(news_id, updatedBlog);
-    setHasChanges(true);
-    if (showVideo && videoFile) {
-      handleRemoveVideo();
-    }
-  };
+  // ── editor setup (runs once) ──
   useEffect(() => {
-    if (blog) {
-      setVideoPreview(blog.video);
-    }
-    const savedBlog = loadLocalDraft(news_id, blog.contentUpdatedAt || blog.updatedAt);
-    if (savedBlog) {
-      // Convert base64 back to File if it exists
-      if (savedBlog.banner?.base64) {
-        const file = base64ToFile(
-          savedBlog.banner.base64,
-          savedBlog.banner.name,
-          savedBlog.banner.type
-        );
-        savedBlog.banner.file = file;
-      }
-      const normalized = normalizeBlog(savedBlog);
-      if (normalized) setBlog(normalized);
-      if (savedBlog?.video) {
-        setVideoPreview(savedBlog?.video);
-      }
-    }
+    setVideoPreview(blog.video);
 
     if (!textEditor.isReady) {
-      const initialData = savedBlog
-        ? savedBlog.content
-        : Array.isArray(content)
-          ? content[0]
-          : content;
+      const initialData = Array.isArray(content) ? content[0] : content;
+      // signature of what the editor started with: an onChange that fires on load changes nothing
+      let lastSig = JSON.stringify((initialData?.blocks || []).map((b) => b.data));
 
       const editor = new EditorJS({
         holderId: "textEditor",
         data: initialData,
         tools: tools,
         placeholder: "Let's write an awesome news",
-        onChange: async () => {
-          setHasChanges(true);
-          try {
-            const data = await editor.save();
-            setLiveHasContent(
-              data.blocks.some((b) => b.data && Object.values(b.data).some(Boolean))
-            );
-          } catch { /* ignore */ }
+        onChange: () => {
+          clearTimeout(flushTimer.current);
+          flushTimer.current = setTimeout(async () => {
+            try {
+              const data = await editor.save();
+              const sig = JSON.stringify(data.blocks.map((b) => b.data));
+              if (sig === lastSig) return;           // nothing really changed
+              lastSig = sig;
+              setHasChanges(true);
+              setLiveHasContent(data.blocks.some((b) => b.data && Object.values(b.data).some(Boolean)));
+              setBlog((p) => ({ ...p, content: data }));   // CreateNews saves the whole blog locally
+            } catch { /* ignore */ }
+          }, 700);
         },
         onReady: () => {
           const undo = new Undo({
             editor,
-            config: {
-              debounceTimer: 200,
-              shortcuts: { undo: "CMD+Z", redo: "CMD+Y" }, // change shortcuts here
-            },
+            config: { debounceTimer: 200, shortcuts: { undo: "CMD+Z", redo: "CMD+Y" } },
           });
           if (initialData?.blocks) undo.initialize(initialData);
           undoRef.current = undo;
 
-          // extra shortcut: Ctrl+Shift+Z also redoes
           const holder = document.getElementById("textEditor");
           holder?.addEventListener("keydown", (e) => {
             if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") {
@@ -256,32 +215,10 @@ const BlogEditor = () => {
     }
   }, []);
 
-  useEffect(() => {
-    const autoSave = () => {
-      if (textEditor.isReady && hasChanges) {
-        textEditor.save().then((data) => {
-          const updatedBlog = { ...blog, content: data };
-          setBlog(updatedBlog);
-          saveLocalDraft(news_id, updatedBlog);
+  // a delayed save must never run after leaving the editor
+  useEffect(() => () => clearTimeout(flushTimer.current), []);
 
-          // Send auto-save request to server
-          // axios.post(import.meta.env.VITE_SERVER_DOMAIN + "/create-news", {
-          //   ...updatedBlog,
-          //   id: news_id,
-          //   draft: true,
-          // });
-
-          // Reset hasChanges to false after saving
-          setHasChanges(false);
-        });
-      }
-    };
-
-    const intervalId = setInterval(autoSave, 5000);
-
-    return () => clearInterval(intervalId);
-  }, [textEditor, blog, news_id, setBlog, hasChanges, page]);
-
+  // checklist paste: one line per item
   useEffect(() => {
     const holder = document.getElementById("textEditor");
     if (!holder || !textEditor?.isReady) return;
@@ -323,6 +260,7 @@ const BlogEditor = () => {
     return () => holder.removeEventListener("paste", onPaste, true);
   }, [textEditor]);
 
+  // Ctrl+A selects only the editor content
   useEffect(() => {
     const holder = document.getElementById("textEditor");
     if (!holder) return;
@@ -348,11 +286,20 @@ const BlogEditor = () => {
 
   // banner chosen from the media library / uploaded there / default image (null = removed). The caption comes along and stays editable below.
   const handleBannerPick = (pick) => {
-    // the story keeps a REFERENCE to the library image (bannerMedia = its id); `banner` is only the url copy for previews
-    const updatedBlog = { ...blog, banner: pick?.url || "", bannerMedia: pick?._id || "", imageRef: pick ? pick.caption || "" : "" };
-    setBlog(updatedBlog);
-    saveLocalDraft(news_id, updatedBlog);
+    setBlog((p) => ({
+      ...p,
+      banner: pick?.url || "",
+      bannerMedia: pick?._id || "",
+      imageRef: pick ? pick.caption || "" : "",
+    }));
     setHasChanges(true);
+  };
+
+  const handleToggleVideo = () => {
+    setShowVideo(!showVideo);
+    setBlog((p) => ({ ...p, isVideo: !p.isVideo }));
+    setHasChanges(true);
+    if (showVideo && videoFile) handleRemoveVideo();
   };
 
   const handleTitleKeyDown = (e) => {
@@ -360,19 +307,16 @@ const BlogEditor = () => {
   };
 
   const handleTitleChange = (e) => {
-    let input = e.target;
+    const input = e.target;
     input.style.height = "auto";
     input.style.height = input.scrollHeight + "px";
-    const updatedBlog = { ...blog, title: input.value };
-    setBlog(updatedBlog);
-    saveLocalDraft(news_id, updatedBlog);
+    setBlog((p) => ({ ...p, title: input.value }));
     setHasChanges(true);
   };
+
   const handleImageCaptionChange = (e) => {
-    let input = e.target;
-    const updatedBlog = { ...blog, imageRef: input.value };
-    setBlog(updatedBlog);
-    saveLocalDraft(news_id, updatedBlog);
+    const value = e.target.value;
+    setBlog((p) => ({ ...p, imageRef: value }));
     setHasChanges(true);
   };
 
@@ -381,94 +325,93 @@ const BlogEditor = () => {
       return toast.error("Upload a news banner to publish it");
     }
     if (!title.length) return toast.error("Write news title to publish it");
-    if (isVideo && !video.length) return toast.error("Please Upload a video");
+    if (isVideo && !video?.length) return toast.error("Please Upload a video");
     if (textEditor.isReady) {
       textEditor
         .save()
         .then((data) => {
           if (data.blocks.length) {
-            const updatedBlog = { ...blog, content: data };
-            setBlog(updatedBlog);
+            clearTimeout(flushTimer.current); // cancel the pending debounced save
+            setBlog((p) => ({ ...p, content: data }));
             const queryParams = new URLSearchParams(window.location.search);
             queryParams.set("page", "publish");
-            const newUrl = `${window.location.pathname
-              }?${queryParams.toString()}`;
+            const newUrl = `${window.location.pathname}?${queryParams.toString()}`;
             window.history.replaceState(null, "", newUrl);
             setEditorState("publish");
-            saveLocalDraft(news_id, updatedBlog);
           } else {
             return toast.error("Write Something in your news to publish it");
           }
         })
         .catch((err) => {
-          toast.error(err);
+          toast.error(err?.message || "Could not read the editor");
         });
     }
   };
 
   const handleSaveDraft = (e) => {
-    if (e.target.className.includes("disable")) {
-      return;
-    }
+    const btn = e.currentTarget;       // read it now: React clears the event later
+    if (btn.disabled) return;
     if (!title.length) {
       return toast.error("Write News Title before saving it as draft");
     }
+    if (!textEditor?.isReady) return;
 
-    let loadingToast = toast.loading("Saving Draft...");
-    e.target.classList.add("disable");
+    const loadingToast = toast.loading("Saving Draft...");
+    btn.disabled = true;
+    clearTimeout(flushTimer.current);
 
-    if (textEditor && textEditor.isReady) {
-      textEditor.save().then((content) => {
+    textEditor
+      .save()
+      .then((editorContent) => {
         const formData = new FormData();
         formData.append("title", title);
         if (banner?.startsWith("data:image")) {
-          const bannerFile = base64ToFile(banner, "banner.jpg");
-          formData.append("banner", bannerFile);
+          formData.append("banner", base64ToFile(banner, "banner.jpg"));
         } else {
-          formData.append("banner", banner); // Image file
+          formData.append("banner", banner || "");
         }
         // image by reference: the library image's id. "null" = the image was removed. (A plain `banner` url is still accepted by the server.)
         formData.append("bannerMedia", bannerMedia || (banner ? "" : "null"));
-        formData.append("ref_reporter", ref_reporter);
-        formData.append("is_literature", is_literature);
+        formData.append("ref_reporter", ref_reporter || "");
+        formData.append("is_literature", Boolean(is_literature));
 
-        formData.append("video", video); // Image file
-        formData.append("imageRef", imageRef); // Image file
-        formData.append("isVideo", isVideo); // Image file
-        formData.append("description", description);
-        formData.append("content", JSON.stringify(content));
-        formData.append("tags", JSON.stringify(tags)); // Array as JSON string
+        formData.append("video", video || "");
+        formData.append("imageRef", imageRef || "");
+        formData.append("isVideo", Boolean(isVideo));
+        formData.append("description", description || "");
+        formData.append("content", JSON.stringify(editorContent));
+        formData.append("tags", JSON.stringify(tags || []));
         formData.append("category", JSON.stringify(category || []));
         formData.append("subCategory", JSON.stringify(subCategory || []));
         formData.append("state", JSON.stringify(state || []));
         formData.append("district", JSON.stringify(district || []));
-        formData.append("location", location);
-        formData.append("breaking_news", breaking_news);
-        formData.append("sendNotification", sendNotification);
+        formData.append("location", location || "");
+        formData.append("breaking_news", Boolean(breaking_news));
+        formData.append("sendNotification", Boolean(sendNotification));
         formData.append("draft", "true");
         formData.append("id", news_id);
         if (mode === "edit") formData.append("intent", "draft");
 
         const endpoint = mode === "edit" ? "update-news" : "create-news";
 
-        httpClient.post(endpoint, formData, { headers: { "Content-Type": "multipart/form-data" } })
+        return httpClient
+          .post(endpoint, formData, { headers: { "Content-Type": "multipart/form-data" } })
           .then(() => {
-            e.target.classList.remove("disable");
             toast.dismiss(loadingToast);
             toast.success("Saved as Draft successfully");
-            // clearLocalDraft(news_id);
-            // navigate("/dashboard/draft-news");
-            // queryClient.invalidateQueries({
-            //   queryKey: ["news"], // Will match all with prefix ['event-news', ...]
-            // });
-          })
-          .catch(({ response }) => {
-            e.target.classList.remove("disable");
-            toast.dismiss(loadingToast);
-            toast.error(response?.data?.error || "Failed to publish");
+            clearLocalDraft(news_id);
+            queryClient.invalidateQueries({ queryKey: ["news"] });
+            // a new story must leave the page, otherwise the next click would create a duplicate
+            if (mode === "create") navigate("/dashboard/draft-news");
           });
+      })
+      .catch((err) => {
+        toast.dismiss(loadingToast);
+        toast.error(err?.response?.data?.error || "Failed to save the draft");
+      })
+      .finally(() => {
+        btn.disabled = false;
       });
-    }
   };
 
   const handleResetEditor = (e) => {
@@ -477,7 +420,7 @@ const BlogEditor = () => {
     window.location.reload();
   };
 
-  // ---- UI-only helpers (no API / handler changes) ----
+  // ---- UI-only helpers ----
   const TITLE_IDEAL_MAX = 100;
   const titleLength = title?.length || 0;
   const contentDoc = Array.isArray(content) ? content[0] : content;
@@ -560,13 +503,13 @@ const BlogEditor = () => {
               Save Draft
             </button>
           )}
-          <button
+          {/* <button
             className="btn-red max-sm:rounded flex items-center gap-1 h-full max-sm:text-sm"
             onClick={handleResetEditor}
           >
             <RotateCcw size={20} className="max-sm:hidden" />
             Reset
-          </button>
+          </button> */}
         </div>
       </nav>
 
@@ -629,9 +572,7 @@ const BlogEditor = () => {
             <div className="hidden lg:block bg-surface rounded-2xl shadow-card border border-line/50 p-4">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-base font-semibold text-fg">Actions</h3>
-                <span className="text-xs text-fg-subtle">
-                  {hasChanges ? "Saving locally…" : "Draft saved locally"}
-                </span>
+                <span className="text-xs text-fg-subtle">Auto-saved on this device</span>
               </div>
 
               {user?.role === "admin" && (
@@ -677,16 +618,15 @@ const BlogEditor = () => {
                     Save Draft
                   </button>
                 )}
-                <button
+                {/* <button
                   className="btn-red lg:py-2 flex items-center justify-center gap-1 w-full"
                   onClick={handleResetEditor}
                 >
                   <RotateCcw size={20} />
                   Reset
-                </button>
+                </button> */}
               </div>
             </div>
-
 
             {/* Video Input Section - Only show when toggle is enabled */}
             {isVideo && (

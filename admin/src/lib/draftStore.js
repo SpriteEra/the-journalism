@@ -48,3 +48,25 @@ export function loadLocalDraft(id, serverUpdatedAt) {
 }
 
 export const clearLocalDraft = (id) => { try { localStorage.removeItem(draftKey(id)); } catch { /* ignore */ } };
+
+// read a draft WITHOUT deleting it because of the server's date (the user decides)
+export function peekLocalDraft(id) {
+    try {
+        const raw = localStorage.getItem(draftKey(id));
+        if (!raw) return null;
+        const d = JSON.parse(raw);
+        if (!d?.blog || Date.now() - d.savedAt > TTL) { localStorage.removeItem(draftKey(id)); return null; }
+        return d; // { savedAt, newsId, blog }
+    } catch { return null; }
+}
+
+const blocksOf = (c) => ((Array.isArray(c) ? c[0] : c)?.blocks || []).map((b) => b.data);
+const sig = (b = {}) => JSON.stringify([
+    b.title, b.description, b.banner, b.bannerMedia, b.imageRef, b.location, b.ref_reporter,
+    b.slug, b.primaryRoute, b.layout, b.video, b.isVideo, b.is_literature,
+    b.breaking_news, b.sendNotification, b.credit, b.seo, b.related, b.feature,
+    b.tags, b.keywords, b.aiGeneratedTags, b.category, b.subCategory, b.state, b.district,
+    b.post_time,
+    blocksOf(b.content),
+].map((v) => v ?? ""));
+export const sameDraft = (a, b) => sig(a) === sig(b);

@@ -1,8 +1,8 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowLeft, CalendarClock, Check, CircleAlert, Eye, FileClock, ImageIcon, Info, Link2, Lock, MapPin, Send, Video } from "lucide-react";
+import { ArchiveRestore, ArrowLeft, CalendarClock, Check, CircleAlert, Eye, FileClock, ImageIcon, Info, Link2, Lock, MapPin, Send, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import httpClient from "../api/httpClient.js";
 // import { EditorContext } from "../pages/news/CreateNews.jsx";
@@ -26,8 +26,8 @@ import { handleImageError } from "../utils/imageError.js";
 import { Alert, Badge, Button, Card, CardHeader, Field, InfoTip, Input, Switch, Textarea, useConfirm } from "./ui";
 import { cn } from "../lib/cn";
 import { makeSlug, onSlugInput, uniqueSlug } from "../lib/slug.js";
-import { EditorContext, useEditor } from "../context/EditorContext.js";
-import { clearLocalDraft, saveLocalDraft } from "../lib/draftStore.js";
+import { useEditor } from "../context/EditorContext.js";
+import { clearLocalDraft } from "../lib/draftStore.js";
 
 const CHAR_LIMIT = 400;
 const TOPIC_LIMIT = 15;
@@ -126,7 +126,7 @@ const PublishForm = () => {
   const type = query.get("type");
 
   const { blog, setBlog, setEditorState, setHasChanges, setTextEditor } = useEditor();
-  const { banner, title, tags, keywords, description, content, is_literature, category, subCategory, state, district, location, post_time, sendNotification, imageRef, video, isVideo, ref_reporter, aiGeneratedTags } = blog;
+  const { banner, title, tags, keywords, description, content, category, subCategory, state, district, location, post_time, sendNotification, imageRef, video, isVideo, aiGeneratedTags } = blog;
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -180,11 +180,6 @@ const PublishForm = () => {
   const cats = useCategories(); const states = useStates(); const districts = useDistricts();
   const update = (patch) => { setBlog((prev) => ({ ...prev, ...patch })); setHasChanges(true); };
 
-  // autosave a local copy (survives a refresh / crash)
-  useEffect(() => {
-    const id = setInterval(() => saveLocalDraft(news_id, blog), 5000);
-    return () => clearInterval(id);
-  }, [blog, news_id]);
 
   // ── checklist ──
   const checks = useMemo(() => [
@@ -261,7 +256,7 @@ const PublishForm = () => {
 
   // users only know "category": sub-categories are labelled the same
   const kindLabel = { category: "category", subCategory: "category", state: "state" };
-  const origin = (import.meta.env.VITE_CLIENT_URL || "yoursite.com").replace(/^https?:\/\//, "");
+  // const origin = (import.meta.env.VITE_CLIENT_URL || "yoursite.com").replace(/^https?:\/\//, "");
 
   // ── what may this person do with it? ──
   const isDraftStory = !isNewStory && (status === "DRAFT" || status === "REJECTED");
@@ -331,9 +326,14 @@ const PublishForm = () => {
     const id = toast.loading(isScheduledStory ? "Moving back to draft…" : "Saving draft…");
     try {
       await post("draft");
+      clearLocalDraft(news_id);
       toast.success(isScheduledStory ? "Moved back to draft" : "Saved as draft", { id });
-      // leave("/dashboard/draft-news");
-    } catch (e) { toast.error(errMsg(e, "Could not save the draft"), { id }); } finally { setBusy(false); }
+      if (isNewStory) leave("/dashboard/draft-news");   // stay on the page only when editing an existing story
+    } catch (e) {
+      toast.error(errMsg(e, "Could not save the draft"), { id });
+    } finally {
+      setBusy(false);
+    }
     return undefined;
   };
 
