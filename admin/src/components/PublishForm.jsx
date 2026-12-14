@@ -127,7 +127,11 @@ const PublishForm = () => {
 
   const { blog, setBlog, setEditorState, setHasChanges, setTextEditor } = useEditor();
   const { banner, title, tags, keywords, description, content, category, subCategory, state, district, location, post_time, sendNotification, imageRef, video, isVideo, aiGeneratedTags } = blog;
+  const topicList = (tags || [])
+    .map((x) => (typeof x === "string" ? x : x?.title || x?.name))
+    .filter(Boolean);
 
+  const aiTags = (aiGeneratedTags || []).filter((x) => typeof x === "string" && x);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [aiPopup, setAiPopup] = useState(false);
@@ -478,8 +482,10 @@ const PublishForm = () => {
                 required
                 label={t("Topic")}
                 max={TOPIC_LIMIT}
-                value={(tags || []).map((x) => ({ title: x }))}
-                onChange={(list) => update({ tags: list.map((x) => x.title) })}
+                value={topicList.map((x) => ({ title: x }))}
+                onChange={(list) =>
+                  update({ tags: list.map((x) => (typeof x === "string" ? x : x?.title || x?.name)).filter(Boolean) })
+                }
               />
               <KeywordsField value={kw} onChange={(v) => update({ keywords: v })} onSuggest={can("tools.ai") ? onSuggest : undefined} suggesting={aiLoading} />
             </div>
@@ -629,7 +635,7 @@ const PublishForm = () => {
           timeOptions={timeOptions} selectedTimeIndex={timeIndex}
         />
       )}
-      <AITagsPopup isOpen={aiPopup} onClose={() => setAiPopup(false)} aiGeneratedTags={aiGeneratedTags || []} existingTags={[...kw.hi, ...kw.en]}
+      <AITagsPopup isOpen={aiPopup} onClose={() => setAiPopup(false)} aiGeneratedTags={aiTags} existingTags={[...kw.hi, ...kw.en]}
         onAddTags={onAddAI} onRegenerate={() => generateAI(true)} isRegenerating={aiLoading} onRemoveTags={onRemoveAI} />
     </div>
   );
