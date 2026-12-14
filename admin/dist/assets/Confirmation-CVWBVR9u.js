@@ -1,0 +1,1 @@
+import{j as s,a8 as t}from"./index-BhE0RGF4.js";const l=({isOpen:a,onClose:o,btnDanger:e=!1,onConfirm:n=null,description:r="",btnTitle:i="Delete",title:m=""})=>s.jsx(t,{open:a,onClose:o,onConfirm:n||o,title:m,message:r,confirmLabel:i,tone:e?"danger":"primary"});export{l as C};

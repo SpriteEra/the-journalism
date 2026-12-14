@@ -456,11 +456,11 @@ const BlogEditor = () => {
             e.target.classList.remove("disable");
             toast.dismiss(loadingToast);
             toast.success("Saved as Draft successfully");
-            clearLocalDraft(news_id);
-            navigate("/dashboard/draft-news");
-            queryClient.invalidateQueries({
-              queryKey: ["news"], // Will match all with prefix ['event-news', ...]
-            });
+            // clearLocalDraft(news_id);
+            // navigate("/dashboard/draft-news");
+            // queryClient.invalidateQueries({
+            //   queryKey: ["news"], // Will match all with prefix ['event-news', ...]
+            // });
           })
           .catch(({ response }) => {
             e.target.classList.remove("disable");

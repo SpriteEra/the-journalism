@@ -331,7 +331,7 @@ const PublishForm = () => {
     try {
       await post("draft");
       toast.success(isScheduledStory ? "Moved back to draft" : "Saved as draft", { id });
-      leave("/dashboard/draft-news");
+      // leave("/dashboard/draft-news");
     } catch (e) { toast.error(errMsg(e, "Could not save the draft"), { id }); } finally { setBusy(false); }
     return undefined;
   };
