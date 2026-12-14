@@ -27,6 +27,7 @@ import { Alert, Badge, Button, Card, CardHeader, Field, InfoTip, Input, Switch, 
 import { cn } from "../lib/cn";
 import { makeSlug, onSlugInput, uniqueSlug } from "../lib/slug.js";
 import { EditorContext, useEditor } from "../context/EditorContext.js";
+import { saveLocalDraft } from "../lib/draftStore.js";
 
 const CHAR_LIMIT = 400;
 const TOPIC_LIMIT = 15;
