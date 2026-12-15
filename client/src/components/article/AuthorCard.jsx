@@ -6,7 +6,6 @@ const AuthorCard = ({ author, label = "लेखक के बारे मे�
     if (!author || !author.fullName) return null;
     const { fullName, about, profile, username, designation } = author;
 
-
     return (
         <section
             aria-label={label}
@@ -14,7 +13,7 @@ const AuthorCard = ({ author, label = "लेखक के बारे मे�
         >
             <div className="relative size-21 lg:size-25 shrink-0 overflow-hidden rounded-full bg-gray-200 lg:size-36">
                 <Image
-                    src={profile || "/banner.png"}
+                    src={profile || "/profile.webp"}
                     alt={fullName}
                     fill
                     sizes="(max-width: 1024px) 96px, 144px"

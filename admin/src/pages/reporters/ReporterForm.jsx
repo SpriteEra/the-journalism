@@ -60,7 +60,7 @@ export default function ReporterForm() {
     const e = {};
     if (!isGuest && !photo.url) e.photo = "A profile photo is required";
     if (f.fullName.trim().length < 2) e.fullName = "Enter the full name";
-    if (f.about.trim().length < (isGuest && !f.about.trim() ? 0 : ABOUT_MIN)) e.about = `Write at least ${ABOUT_MIN} characters about the person`;
+    if (f.about.trim().length < ABOUT_MIN) e.about = `Write at least ${ABOUT_MIN} characters about the person`;
     if (!editing) {
       if (f.username.trim().length < 3) e.username = "At least 3 characters";
       if (!/^\S+@\S+\.\S+$/.test(f.email)) e.email = "Enter a valid email";
@@ -70,7 +70,6 @@ export default function ReporterForm() {
     if (Object.keys(e).length) { toast.error(Object.values(e)[0]); document.querySelector("[data-invalid]")?.scrollIntoView({ behavior: "smooth", block: "center" }); }
     return !Object.keys(e).length;
   };
-
   const submit = async (ev) => {
     ev.preventDefault();
     if (!validate()) return;
@@ -80,11 +79,11 @@ export default function ReporterForm() {
       if (f.about.trim()) fd.append("about", f.about);
       if (photo.blob) fd.append("profile", photo.blob, "profile.jpg");
     } else {
-    ["fullName", "about", "designation", "location", "phone"].forEach((k) => fd.append(k, f[k] ?? ""));
-    fd.append("social", JSON.stringify(f.social || {}));
-    if (photo.blob) fd.append("profile", photo.blob, "profile.jpg");
-    if (editing) { fd.append("userId", id); fd.append("email", f.email); if (can("user.assign.role") && f.role) fd.append("role", f.role); }
-    else { ["username", "email", "password"].forEach((k) => fd.append(k, f[k].trim())); if (can("user.assign.role")) fd.append("role", f.role); }
+      ["fullName", "about", "designation", "location", "phone"].forEach((k) => fd.append(k, f[k] ?? ""));
+      fd.append("social", JSON.stringify(f.social || {}));
+      if (photo.blob) fd.append("profile", photo.blob, "profile.jpg");
+      if (editing) { fd.append("userId", id); fd.append("email", f.email); if (can("user.assign.role") && f.role) fd.append("role", f.role); }
+      else { ["username", "email", "password"].forEach((k) => fd.append(k, f[k].trim())); if (can("user.assign.role")) fd.append("role", f.role); }
     }
     setBusy(true);
     const t = toast.loading(editing ? "Saving…" : "Creating…");
@@ -99,7 +98,9 @@ export default function ReporterForm() {
   const aboutLen = f.about.trim().length;
   const preview = useMemo(() => ({ title: `${f.fullName || "Full name"}${f.designation ? ` -${f.designation}` : ""}`, desc: f.about.slice(0, 160) || "The about text becomes the description in search results." }), [f.fullName, f.designation, f.about]);
   const bad = (k) => (errors[k] ? { "data-invalid": true } : {});
-  const done = [Boolean(photo.url), f.fullName.trim().length >= 2, aboutLen >= ABOUT_MIN].filter(Boolean).length;
+  const required = [...(isGuest ? [] : [Boolean(photo.url)]), f.fullName.trim().length >= 2, aboutLen >= ABOUT_MIN];
+  const done = required.filter(Boolean).length;
+  const total = required.length;
 
   if (editing && detail.error) return <ErrorState error={detail.error} onRetry={detail.refetch} />;
   if (editing && detail.isLoading) return <Skeleton className="h-96 w-full rounded-2xl" />;
@@ -111,7 +112,7 @@ export default function ReporterForm() {
       <form onSubmit={submit} noValidate className="grid gap-4 pb-28 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:pb-6">
         <div className="space-y-4 sm:space-y-5">
           <Card padded={false}>
-            <CardHeader icon={UserRound} title="Profile" description="Required · shown on the author page" />
+            <CardHeader icon={UserRound} title="Profile" description={isGuest ? "Photo is optional · shown on the author page" : "Required · shown on the author page"} />
             <div className="space-y-5 p-3 sm:p-5">
               <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-center sm:text-left" {...bad("photo")}>
                 <button type="button" onClick={() => fileRef.current?.click()} aria-label="Choose profile photo"
@@ -121,7 +122,7 @@ export default function ReporterForm() {
                 </button>
                 <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={pick} />
                 <div className="min-w-0 text-sm">
-                  <p className="font-medium text-fg">Profile photo <span className="text-danger">*</span></p>
+                  <p className="font-medium text-fg">Profile photo {isGuest ? <span className="text-fg-subtle">(optional)</span> : <span className="text-danger">*</span>}</p>
                   <p className="text-fg-subtle">JPG, PNG or WebP. You can crop and zoom it after choosing.</p>
                   {errors.photo && <p className="mt-1 text-danger">{errors.photo}</p>}
                   <div className="mt-3 flex justify-center sm:justify-start">
@@ -130,7 +131,7 @@ export default function ReporterForm() {
                 </div>
               </div>
               <Field label="Full name" required error={errors.fullName} {...bad("fullName")}><Input value={f.fullName} onChange={set("fullName")} maxLength={60} className="hindi-font" placeholder="e.g. Ravi Kumar / रवि कुमार" /></Field>
-              <Field label="About" required={!isGuest} error={errors.about} hint={`${aboutLen}/${ABOUT_MAX}`} {...bad("about")}>
+              <Field label="About" required={true} error={errors.about} hint={`${aboutLen}/${ABOUT_MAX}`} {...bad("about")}>
                 <Textarea rows={5} value={f.about} maxLength={ABOUT_MAX} onChange={set("about")} className="hindi-font" placeholder="Beat, experience and areas covered -written for readers and search engines." />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -194,10 +195,10 @@ export default function ReporterForm() {
               <p className="hindi-font line-clamp-5 text-sm text-fg-muted">{f.about || "About text appears here."}</p>
               <div className="rounded-lg border border-line bg-surface-2/50 p-3"><p className="text-[11px] text-fg-subtle">Search result</p><p className="hindi-font line-clamp-1 text-base text-info">{preview.title}</p><p className="hindi-font line-clamp-2 text-xs text-fg-muted">{preview.desc}</p></div>
               <div>
-                <div className="mb-1 flex justify-between text-xs text-fg-subtle"><span>Required fields</span><span>{done}/3</span></div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${(done / 3) * 100}%` }} /></div>
+                <div className="mb-1 flex justify-between text-xs text-fg-subtle"><span>Required fields</span><span>{done}/{total}</span></div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${(done / total) * 100}%` }} /></div>
               </div>
-              <div className="flex flex-wrap justify-center gap-1.5 sm:justify-start"><Badge tone={photo.url ? "success" : "warning"} size="sm">Photo</Badge><Badge tone={f.fullName.trim().length >= 2 ? "success" : "warning"} size="sm">Name</Badge><Badge tone={aboutLen >= ABOUT_MIN ? "success" : "warning"} size="sm">About</Badge></div>
+              <div className="flex flex-wrap justify-center gap-1.5 sm:justify-start">{!isGuest && <Badge tone={photo.url ? "success" : "warning"} size="sm">Photo</Badge>}<Badge tone={f.fullName.trim().length >= 2 ? "success" : "warning"} size="sm">Name</Badge><Badge tone={aboutLen >= ABOUT_MIN ? "success" : "warning"} size="sm">About</Badge></div>
             </div>
           </Card>
           {!editing && <Alert tone="info"><ShieldCheck className="mr-1 inline size-4" />New members start with the permissions of the chosen role.</Alert>}

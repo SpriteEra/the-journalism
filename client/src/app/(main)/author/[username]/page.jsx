@@ -9,6 +9,7 @@ import SideAds from "@/components/ads/SideAds";
 import { getAuthor, getAuthorNews } from "@/lib/data";
 import { authorPath, jsonLdList } from "@/lib/adapters";
 import { abs, siteName } from "@/lib/site";
+import Image from "next/image";
 const ICON_PATHS = {
   facebook: <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />,
   instagram: (
@@ -118,13 +119,15 @@ export default async function AuthorPage({ params, searchParams }) {
   if (!data) notFound();
   const { author: a, seo } = data;
   const links = Object.entries(a.social || {}).filter(([, v]) => v);
+
+  console.log(data, stories)
   return (
     <div className="page-container mt-8 grid grid-cols-1 gap-4 lg:mt-14 lg:grid-cols-8">
       <JsonLd data={jsonLdList(seo.jsonLd)} />
       <section className="lg:col-span-6">
         <article className="flex flex-col gap-5 border border-black/5 p-5 sm:flex-row">
           <div className="relative size-32 shrink-0 overflow-hidden rounded-full bg-gray-200 lg:size-40">
-            {a.photo && <Img src={a.photo} alt={a.name} fill priority sizes="160px" className="object-cover" />}
+            <Image src={a.photo || '/profile.webp'} alt={a.name} fill priority sizes="160px" className="object-cover" />
           </div>
           <div className="min-w-0">
             <h1 className="font-khand text-[32px] font-bold leading-tight lg:text-[42px]">{a.name}</h1>

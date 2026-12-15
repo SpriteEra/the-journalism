@@ -25,7 +25,8 @@ export default function GuestFormModal({ onClose, onCreated, initialName = "" })
     if (f.fullName.trim().length < 2) e.fullName = "Enter the full name";
     if (!USERNAME_RE.test(f.username.trim())) e.username = "3–30 characters: letters, numbers, dot, dash or underscore";
     const about = f.about.trim();
-    if (about && about.length < ABOUT_MIN) e.about = `Write at least ${ABOUT_MIN} characters, or leave it empty`;
+    if (!about) e.about = "Write a short bio";
+    else if (about.length < ABOUT_MIN) e.about = `Write at least ${ABOUT_MIN} characters`;
     setErrors(e);
     return !Object.keys(e).length;
   };
@@ -36,7 +37,7 @@ export default function GuestFormModal({ onClose, onCreated, initialName = "" })
     const fd = new FormData();
     fd.append("fullName", f.fullName.trim());
     fd.append("username", f.username.trim());
-    if (f.about.trim()) fd.append("about", f.about.trim());
+    fd.append("about", f.about.trim());
     if (f.designation.trim()) fd.append("designation", f.designation.trim());
     if (photo.blob) fd.append("profile", photo.blob, "profile.jpg");
     setBusy(true);
@@ -60,7 +61,7 @@ export default function GuestFormModal({ onClose, onCreated, initialName = "" })
           <Input value={f.username} onChange={set("username")} maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="e.g. ravi.kumar" />
         </Field>
         <Field label="Designation" hint="Optional"><Input value={f.designation} onChange={set("designation")} maxLength={80} className="hindi-font" placeholder="e.g. Guest columnist" /></Field>
-        <Field label="About" error={errors.about} hint={`Optional · ${f.about.trim().length}/${ABOUT_MAX}`}>
+        <Field label="About" required error={errors.about} hint={`${f.about.trim().length}/${ABOUT_MAX} · minimum ${ABOUT_MIN} characters`}>
           <Textarea rows={4} value={f.about} maxLength={ABOUT_MAX} onChange={set("about")} className="hindi-font" placeholder="A few lines about the person" />
         </Field>
         <Alert tone="info">Guests have no email or password and cannot sign in. Somebody who is allowed to create reporters can promote them later.</Alert>
