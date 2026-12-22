@@ -29,6 +29,7 @@ export const PERMISSIONS = {
     NEWS_SCHEDULE: 'news.schedule',
     NEWS_EDIT_ARCHIVED: 'news.edit_archived',   // edit a story that sits in the archive (archived news is edit-only; publishing it again needs news.publish)
     NEWS_FEATURE: 'news.feature',         // pick the one FEATURED story shown at the very top of the site (admin by default)
+    NEWS_EDIT_SLUG: 'news.edit_slug',
 
     // ── live news ───────────────────────────────────────────────────────────
     LIVE_CREATE: 'live.create',
@@ -36,6 +37,7 @@ export const PERMISSIONS = {
     LIVE_MANAGE_ANY: 'live.manage.any',
     LIVE_PUBLISH: 'live.publish',
     LIVE_APPROVE: 'live.approve',
+    LIVE_EDIT_SLUG: 'live.edit_slug',
 
     // ── shorts & videos ─────────────────────────────────────────────────────
     VIDEO_CREATE: 'video.create',
@@ -129,7 +131,7 @@ export const PERMISSIONS = {
     // ── credit & guest reporters ────────────────────────────────────────────
     CREDIT_GIVE: 'credit.give',           // ONLY: give the byline of a news / live news to a reporter or guest (does not allow creating guests)
     GUEST_CREATE: 'guest.create',         // ONLY: create a guest (fullName, username, profile, about, designation). A guest can never sign in.
-                                          // Promoting a guest to reporter needs `user.create` (the same permission that creates reporters).
+    // Promoting a guest to reporter needs `user.create` (the same permission that creates reporters).
 
     // ── roles ───────────────────────────────────────────────────────────────
     ROLE_VIEW: 'role.view',
@@ -156,6 +158,7 @@ export const PERMISSION_CATALOG = [
             [P.NEWS_SCHEDULE, 'Schedule news for later'],
             [P.NEWS_EDIT_ARCHIVED, 'Edit archived news (archived news can only be edited and published again)'],
             [P.NEWS_FEATURE, 'Choose the featured story at the top of the site'],
+            [P.NEWS_EDIT_SLUG, 'Change the link of a published story (old link redirects)'],
         ]
     },
     {
@@ -165,6 +168,7 @@ export const PERMISSION_CATALOG = [
             [P.LIVE_MANAGE_OWN, 'Edit and manage own live news'],
             [P.LIVE_MANAGE_ANY, 'Edit and manage anybody\'s live news'],
             [P.LIVE_PUBLISH, 'Go live directly, without approval'],
+            [P.LIVE_EDIT_SLUG, 'Change the link of a published live news (old link redirects)'],
         ]
     },
     {

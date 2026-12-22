@@ -1,5 +1,6 @@
 import axios from 'axios';
 import cron from 'node-cron';
+import mongoose from 'mongoose';
 import YtNews from '../model/yt-news.models.js';
 import ShortVideo from '../model/short-video.model.js';
 import UpdateStack from '../model/updatedstack.model.js';
@@ -100,32 +101,68 @@ const withConcurrency = async (items, n, fn) => {
     return out;
 };
 
-const importLong = async (v) => {
+/** Adds a "done by system" entry, creating the stack if it doesn't exist. */
+export const logSystemUpdate = async (relatedId, type, description, stackId) => {
+    await UpdateStack.updateOne(
+        { _id: stackId },
+        {
+            $setOnInsert: { relatedId, type },
+            $push: { updates: { source: 'system', description, updatedAt: new Date() } },
+        },
+        { upsert: true },
+    );
+};
+
+export const importLong = async (v) => {
     const slugBase = await makeSlug(v.title);
     const yyyymmdd = v.publishedAt.toISOString().slice(0, 10).replace(/-/g, '');
     const news_id = `${slugBase}-${yyyymmdd}-${shortId(5)}`;
+    const stackId = new mongoose.Types.ObjectId();
+
     const doc = new YtNews({
         title: v.title, news_id, description: v.description || v.title, tags: v.tags, location: process.env.YT_DEFAULT_LOCATION || 'india',
         videoLinkId: v.id, source: 'youtube_auto', thumbnail: v.thumbnail, duration: v.duration,
         channelId: v.channelId, channelTitle: v.channelTitle, publishedAt: v.publishedAt,
-        createdAt: v.publishedAt, // so existing "sort by createdAt desc" endpoints order by the real YouTube date
+        createdAt: v.publishedAt, // so "sort by createdAt desc" follows the YouTube date
+        updatedAt: new Date(),
+        update_stack: stackId,
     });
-    const stack = await UpdateStack.create({ relatedId: doc._id, type: 'YtNews', updates: [{ description: 'Auto-imported from YouTube', updatedAt: new Date() }] });
-    doc.update_stack = stack._id;
+
     await doc.save({ timestamps: false });
+    await logSystemUpdate(doc._id, 'YtNews', 'Auto-imported from YouTube', stackId);
 };
 
-const importShort = async (v) => {
+export const importShort = async (v) => {
     const slug = await uniqueSlug(ShortVideo, await makeSlug(v.title));
+    const stackId = new mongoose.Types.ObjectId();
+
     const doc = new ShortVideo({
         title: v.title, slug, description: v.description, kind: 'short', sourceType: 'youtube_auto',
         videoLinkId: v.id, thumbnail: v.thumbnail, duration: v.duration,
-        channelId: v.channelId, channelTitle: v.channelTitle, keywords: v.tags,       // raw YouTube keywords, not Tag documents
+        channelId: v.channelId, channelTitle: v.channelTitle, keywords: v.tags,
         publishedAt: v.publishedAt, isPublished: true,
+        update_stack: stackId,
     });
-    const stack = await UpdateStack.create({ relatedId: doc._id, type: 'ShortVideo', updates: [{ description: 'Auto-imported from YouTube', updatedAt: new Date() }] });
-    doc.update_stack = stack._id;
+
     await doc.save();
+    await logSystemUpdate(doc._id, 'ShortVideo', 'Auto-imported from YouTube', stackId);
+};
+
+// the cron and the webhook both save through here, so one video is never imported twice at the same moment
+const importing = new Set();
+
+/** Returns false when the video is already saved or being saved. */
+export const importOnce = async (v, short) => {
+    if (importing.has(v.id)) return false;
+    importing.add(v.id);
+    try {
+        const exists = await YtNews.exists({ videoLinkId: v.id }) || await ShortVideo.exists({ videoLinkId: v.id });
+        if (exists) return false;
+        await (short ? importShort(v) : importLong(v));
+        return true;
+    } finally {
+        importing.delete(v.id);
+    }
 };
 
 // ── manual "paste a YouTube link" support ─────────────────────────────────
@@ -157,6 +194,7 @@ export const fetchYoutubeMeta = async (id) => {
                 thumbnail: v.snippet.thumbnails?.maxres?.url || v.snippet.thumbnails?.high?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
                 channelId: v.snippet.channelId, channelTitle: v.snippet.channelTitle, tags: (v.snippet.tags || []).slice(0, 15),
                 duration: isoToSeconds(v.contentDetails.duration),
+                live: v.snippet.liveBroadcastContent,   // add this
             };
         }
         const { data } = await http.get('https://www.youtube.com/oembed', { params: { url: `https://www.youtube.com/watch?v=${id}`, format: 'json' } });
@@ -201,7 +239,9 @@ export const syncYoutube = async ({ backfillPages = 1, channels } = {}) => {
                 for (let i = 0; i < fresh.length; i++) {
                     try {
                         // eslint-disable-next-line no-await-in-loop
-                        if (kinds[i]) { await importShort(fresh[i]); stat.importedShorts++; } else { await importLong(fresh[i]); stat.importedVideos++; }
+                        if (!await importOnce(fresh[i], kinds[i])) stat.skipped++;
+                        else if (kinds[i]) stat.importedShorts++;
+                        else stat.importedVideos++;
                     } catch (err) {
                         if (err.code === 11000) stat.skipped++; else stat.errors.push(`${fresh[i].id}: ${err.message}`);
                     }

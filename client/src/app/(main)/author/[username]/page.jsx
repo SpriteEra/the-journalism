@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { Globe, MapPin } from "lucide-react";
 import JsonLd from "@/components/common/JsonLd";
 import Img from "@/components/common/Img";
@@ -75,6 +75,7 @@ export async function generateMetadata({ params, searchParams }) {
   const page = pageOf(await searchParams);
   const data = await getAuthor(decodeURIComponent(username));
   if (!data) return { title: "लेखक नहीं मिला", robots: { index: false, follow: false } };
+  if (data.redirectTo) permanentRedirect(`${authorPath(data.redirectTo)}${page > 1 ? `?page=${page}` : ""}`);
 
   const { seo, author } = data;
   const base = seo.title || `${author.name}${author.designation ? ` - ${author.designation}` : ""} | ${siteName()}`;
@@ -117,10 +118,10 @@ export default async function AuthorPage({ params, searchParams }) {
   const name = decodeURIComponent(username);
   const [data, stories] = await Promise.all([getAuthor(name), getAuthorNews(name, { page, limit: PER_PAGE })]);
   if (!data) notFound();
+  if (data.redirectTo) permanentRedirect(`${authorPath(data.redirectTo)}${page > 1 ? `?page=${page}` : ""}`);
   const { author: a, seo } = data;
   const links = Object.entries(a.social || {}).filter(([, v]) => v);
 
-  console.log(data, stories)
   return (
     <div className="page-container mt-8 grid grid-cols-1 gap-4 lg:mt-14 lg:grid-cols-8">
       <JsonLd data={jsonLdList(seo.jsonLd)} />

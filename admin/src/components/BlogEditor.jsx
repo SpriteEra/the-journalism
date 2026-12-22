@@ -1,8 +1,5 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import EditorJS from "@editorjs/editorjs";
-// @ts-ignore
-import Undo from "editorjs-undo";
 import {
   ArrowRight,
   RotateCcw,
@@ -12,7 +9,7 @@ import {
   Circle,
   Lightbulb,
 } from "lucide-react";
-import { tools } from "../utils/EditorTools.jsx";
+import RichEditor from "./editor/RichEditor.jsx";
 import { truncate } from "../utils/utils.js";
 import toast from "react-hot-toast";
 import InputFields from "../utils/InputFields.jsx";
@@ -22,6 +19,9 @@ import httpClient from "../api/httpClient.js";
 import { useSelector } from "react-redux";
 import { EditorContext } from "../context/EditorContext.js";
 import { clearLocalDraft } from "../lib/draftStore.js";
+import useNewsVideoUpload from "../hooks/useNewsVideoUpload.js";
+import VideoProgress from "./VideoProgress.jsx";
+import VideoStatus from "./VideoStatus.jsx";
 
 function base64ToFile(base64String, fileName) {
   const arr = base64String.split(",");
@@ -44,11 +44,10 @@ const BlogEditor = () => {
   const [liveHasContent, setLiveHasContent] = useState(null); // null = editor not touched yet
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreview, setVideoPreview] = useState(null);
-  const [showVideo, setShowVideo] = useState(false);
-  const undoRef = useRef(null);
-  const flushTimer = useRef(null);
+  const editorRef = useRef(null);
 
-  const [isUploading, setIsUploading] = useState(false);
+  const { job, upload, cancel } = useNewsVideoUpload();
+  const isUploading = !!job;
 
   const {
     blog,
@@ -103,59 +102,31 @@ const BlogEditor = () => {
   };
 
   const handleUpload = async () => {
+    if (!videoFile) return toast.error("Please select a video file first.");
     try {
-      if (!videoFile) {
-        toast.error("Please select a video file first.");
-        return;
-      }
-
-      setIsUploading(true);
-      const loadingToast = toast.loading("Video Uploading and comp...");
-
-      const formData = new FormData();
-      formData.append("file", videoFile);
-
-      const response = await fetch(
-        `${import.meta.env.VITE_IMAGE_SERVER_DOMAIN}/api/v1/upload-stream`,
-        {
-          method: "POST",
-          body: formData,
-        }
-      );
-
-      toast.dismiss(loadingToast);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        toast.error(`Upload failed: ${errorText}`);
-        setIsUploading(false);
-        return;
-      }
-
-      const data = await response.json();
-
-      if (data?.success) {
-        setVideoFile(null);
-        setIsUploading(false);
-        setVideoPreview(data?.url);
-        setHasChanges(true);
-        setBlog((p) => ({ ...p, video: data?.url }));
-        toast.success("Video uploaded successfully!");
-      } else {
-        toast.error(data?.message || "Upload failed");
-        setIsUploading(false);
-      }
-    } catch (error) {
-      toast.dismiss();
-      console.error("Upload Error:", error);
-      toast.error(
-        error?.message || "An unexpected error occurred while uploading."
-      );
-      setIsUploading(false);
+      const url = await upload(videoFile);
+      if (!url) return; // cancelled
+      setVideoFile(null);
+      setVideoPreview(url);
+      setHasChanges(true);
+      setBlog((p) => ({ ...p, video: url }));
+      toast.success("Video uploaded");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err.message || "Upload failed");
     }
   };
 
+  // the worker finished: switch to the compressed file
+  const handleCompressed = useCallback(
+    (url) => {
+      setVideoPreview(url);
+      setBlog((p) => ({ ...p, video: url }));
+    },
+    [setBlog]
+  );
+
   const handleRemoveVideo = () => {
+    cancel();
     setVideoFile(null);
     setVideoPreview(null);
     setHasChanges(true);
@@ -165,124 +136,17 @@ const BlogEditor = () => {
     if (input) input.value = "";
   };
 
-  // ── editor setup (runs once) ──
   useEffect(() => {
     setVideoPreview(blog.video);
-
-    if (!textEditor.isReady) {
-      const initialData = Array.isArray(content) ? content[0] : content;
-      // signature of what the editor started with: an onChange that fires on load changes nothing
-      let lastSig = JSON.stringify((initialData?.blocks || []).map((b) => b.data));
-
-      const editor = new EditorJS({
-        holderId: "textEditor",
-        data: initialData,
-        tools: tools,
-        placeholder: "Let's write an awesome news",
-        onChange: () => {
-          clearTimeout(flushTimer.current);
-          flushTimer.current = setTimeout(async () => {
-            try {
-              const data = await editor.save();
-              const sig = JSON.stringify(data.blocks.map((b) => b.data));
-              if (sig === lastSig) return;           // nothing really changed
-              lastSig = sig;
-              setHasChanges(true);
-              setLiveHasContent(data.blocks.some((b) => b.data && Object.values(b.data).some(Boolean)));
-              setBlog((p) => ({ ...p, content: data }));   // CreateNews saves the whole blog locally
-            } catch { /* ignore */ }
-          }, 700);
-        },
-        onReady: () => {
-          const undo = new Undo({
-            editor,
-            config: { debounceTimer: 200, shortcuts: { undo: "CMD+Z", redo: "CMD+Y" } },
-          });
-          if (initialData?.blocks) undo.initialize(initialData);
-          undoRef.current = undo;
-
-          const holder = document.getElementById("textEditor");
-          holder?.addEventListener("keydown", (e) => {
-            if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") {
-              e.preventDefault();
-              undo.redo();
-            }
-          });
-        },
-      });
-
-      setTextEditor(editor);
-    }
+    return () => setTextEditor({ isReady: false }); // the editor is destroyed with this page
   }, []);
 
-  // a delayed save must never run after leaving the editor
-  useEffect(() => () => clearTimeout(flushTimer.current), []);
-
-  // checklist paste: one line per item
-  useEffect(() => {
-    const holder = document.getElementById("textEditor");
-    if (!holder || !textEditor?.isReady) return;
-
-    const onPaste = (e) => {
-      const text = e.clipboardData?.getData("text/plain") || "";
-      const lines = text
-        .split(/\r?\n/)
-        .map((l) => l.replace(/^\s*(?:[-*•]|\[[ xX]?\])\s*/, "").trim()) // strip "- ", "* ", "[ ] "
-        .filter(Boolean);
-
-      if (lines.length < 2) return; // single line: let Editor.js paste normally
-
-      const index = textEditor.blocks.getCurrentBlockIndex();
-      const current = textEditor.blocks.getBlockByIndex(index);
-      if (current?.name !== "checklist") return;
-
-      // must be called synchronously, before any await
-      e.preventDefault();
-      e.stopPropagation();
-
-      current.save().then((saved) => {
-        const existing = (saved?.data?.items || []).filter((i) => i.text?.trim());
-        const added = lines.map((t) => ({ text: t, checked: false }));
-        textEditor.blocks.insert(
-          "checklist",
-          { items: [...existing, ...added] },
-          undefined,
-          index,
-          true, // focus
-          true  // replace the current block
-        );
-        setHasChanges(true);
-      });
-    };
-
-    // capture phase so it runs before Editor.js's own paste handler
-    holder.addEventListener("paste", onPaste, true);
-    return () => holder.removeEventListener("paste", onPaste, true);
-  }, [textEditor]);
-
-  // Ctrl+A selects only the editor content
-  useEffect(() => {
-    const holder = document.getElementById("textEditor");
-    if (!holder) return;
-
-    const onKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        // only take over when focus is inside the editor
-        if (!holder.contains(document.activeElement)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const range = document.createRange();
-        range.selectNodeContents(holder);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-    };
-
-    // capture phase so it runs before Editor.js's own handler
-    holder.addEventListener("keydown", onKeyDown, true);
-    return () => holder.removeEventListener("keydown", onKeyDown, true);
-  }, []);
+  // called by the common editor only when the content really changed
+  const handleContentChange = (data) => {
+    setHasChanges(true);
+    setLiveHasContent(data.blocks.some((b) => b.data && Object.values(b.data).some(Boolean)));
+    setBlog((p) => ({ ...p, content: data })); // CreateNews saves the whole blog locally
+  };
 
   // banner chosen from the media library / uploaded there / default image (null = removed). The caption comes along and stays editable below.
   const handleBannerPick = (pick) => {
@@ -296,10 +160,9 @@ const BlogEditor = () => {
   };
 
   const handleToggleVideo = () => {
-    setShowVideo(!showVideo);
     setBlog((p) => ({ ...p, isVideo: !p.isVideo }));
     setHasChanges(true);
-    if (showVideo && videoFile) handleRemoveVideo();
+    if (isVideo && videoFile) handleRemoveVideo();
   };
 
   const handleTitleKeyDown = (e) => {
@@ -325,13 +188,14 @@ const BlogEditor = () => {
       return toast.error("Upload a news banner to publish it");
     }
     if (!title.length) return toast.error("Write news title to publish it");
+    if (isUploading) return toast.error("Wait for the video upload to finish");
     if (isVideo && !video?.length) return toast.error("Please Upload a video");
     if (textEditor.isReady) {
       textEditor
         .save()
         .then((data) => {
           if (data.blocks.length) {
-            clearTimeout(flushTimer.current); // cancel the pending debounced save
+            editorRef.current?.cancelPending(); // cancel the pending debounced save
             setBlog((p) => ({ ...p, content: data }));
             const queryParams = new URLSearchParams(window.location.search);
             queryParams.set("page", "publish");
@@ -354,11 +218,12 @@ const BlogEditor = () => {
     if (!title.length) {
       return toast.error("Write News Title before saving it as draft");
     }
+    if (isUploading) return toast.error("Wait for the video upload to finish");
     if (!textEditor?.isReady) return;
 
     const loadingToast = toast.loading("Saving Draft...");
     btn.disabled = true;
-    clearTimeout(flushTimer.current);
+    editorRef.current?.cancelPending();
 
     textEditor
       .save()
@@ -696,7 +561,7 @@ const BlogEditor = () => {
                       <div className="relative rounded-xl overflow-hidden shadow-lg border">
                         <video
                           controls
-                          className="w-full max-h-[350px] object-contain bg-ink"
+                          className="w-full aspect-video object-contain bg-ink"
                           src={videoPreview}
                         >
                           Your browser does not support the video tag.
@@ -766,6 +631,12 @@ const BlogEditor = () => {
                           </div>
                         )}
                       </div>
+
+                      <VideoProgress job={job} />
+
+                      {video && !videoFile && !isUploading && (
+                        <VideoStatus url={video} onCompressed={handleCompressed} />
+                      )}
 
                       {videoPending && (
                         <p className="text-xs text-primary px-1">
@@ -871,7 +742,7 @@ const BlogEditor = () => {
                 <button
                   type="button"
                   title="Undo (Ctrl+Z)"
-                  onClick={() => undoRef.current?.undo()}
+                  onClick={() => editorRef.current?.undo()}
                   className="p-1.5 rounded text-fg-muted hover:bg-surface-2"
                 >
                   <Undo2 size={18} />
@@ -879,7 +750,7 @@ const BlogEditor = () => {
                 <button
                   type="button"
                   title="Redo (Ctrl+Y)"
-                  onClick={() => undoRef.current?.redo()}
+                  onClick={() => editorRef.current?.redo()}
                   className="p-1.5 rounded text-fg-muted hover:bg-surface-2"
                 >
                   <Redo2 size={18} />
@@ -887,8 +758,12 @@ const BlogEditor = () => {
               </div>
             </div>
 
-            <div
+            <RichEditor
+              ref={editorRef}
               id="textEditor"
+              initialData={content}
+              onChange={handleContentChange}
+              onReady={setTextEditor}
               className="min-h-[400px] font-anekdevanagari text-fg border border-line rounded-xl p-2 sm:p-6 focus-within:ring-2 focus-within:ring-primary focus-within:border-transparent transition-all duration-200 bg-surface-2/30"
             />
           </div>

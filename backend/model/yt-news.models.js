@@ -86,7 +86,10 @@ export const ytNewsSchema = new mongoose.Schema({
     rejected_at: { type: Date },
 }, { timestamps: true });
 
-ytNewsSchema.index({ videoLinkId: 1 });
+ytNewsSchema.index(
+    { videoLinkId: 1 },
+    { unique: true, partialFilterExpression: { videoLinkId: { $gt: '' } } }
+);
 ytNewsSchema.index({ isDeleted: 1, draft: 1, createdAt: -1 });
 ytNewsSchema.index(
     { 'activity.total_today_count': -1 },

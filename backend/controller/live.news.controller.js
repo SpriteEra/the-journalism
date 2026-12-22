@@ -13,6 +13,8 @@ import { P } from '../config/permissions.js';
 import { notifyApprovers, notifyAuthor, logApproval, approvedNow, approvalCleared } from '../utils/approval.js';
 import mongoose from 'mongoose';
 import User from '../model/user.model.js';
+import { isAdmin as isAdminRole } from '../service/newsWorkflow.js';
+import { slugFilter } from '../utils/slugQuery.js';
 
 // permission-based (was: role === 'admin' / trusted). `u` is req.user, the request carries req.can().
 const isAdmin = (u, req) => req.can(P.LIVE_MANAGE_ANY);
@@ -48,8 +50,23 @@ const pushStack = (id, userId, description) => id && UpdateStack.updateOne(
     { $push: { updates: { updatedBy: userId, updatedByModel: 'User', updatedAt: new Date(), description } } },
 ).catch(() => { });
 
+const freeSlug = async (base, excludeId) => {
+    let slug = base;
+    const not = excludeId ? { _id: { $ne: excludeId } } : {};
+    for (let i = 2; await LiveNews.exists({ ...slugFilter(slug), ...not }); i++) slug = `${base}-${i}`;
+    return slug;
+};
+
+const backdateAt = (req, b) => {
+    if (!toBool(b.backdate)) return null;
+    if (!isAdminRole(req)) throw new ErrorHandler(403, 'Only an admin can publish with a past date');
+    const at = dateOrUndef(b.startTime);
+    if (!at || at >= new Date() || at < new Date('2000-01-01')) throw new ErrorHandler(400, 'Choose a valid past date');
+    return at;
+};
+
 const findOwned = async (req) => {
-    const live = await LiveNews.findOne({ slug: req.params.slug, isDeleted: false });
+    const live = await LiveNews.findOne({ ...slugFilter(req.params.slug), isDeleted: false });
     if (!live) throw new ErrorHandler(404, 'Live news not found');
     if (!isAdmin(req.user, req) && String(live.author) !== String(req.user._id)) throw new ErrorHandler(403, 'You can only manage your own live news');
     return live;
@@ -81,7 +98,7 @@ export const createLiveNews = tryCatch(async (req, res) => {
     const status = needApproval ? 'draft' : wanted;
 
     const base = b.slug ? await makeSlug(b.slug, { from: 'en' }) : await makeSlug(b.title);
-    const slug = await uniqueSlug(LiveNews, base);
+    const slug = await freeSlug(base);
 
     let image = b.image || ''; let imageMedia;
     if (req.files?.image) image = await uploadImage(req.files.image.data, req.files.image.name, 'live');
@@ -96,7 +113,11 @@ export const createLiveNews = tryCatch(async (req, res) => {
         seo: sanitizeSeo(b.seo) || {},
         need_approval: needApproval, requestedStatus: needApproval ? wanted : '',
     });
-
+    const backAt = backdateAt(req, b);
+    if (backAt) {
+        if (status !== 'live') throw new ErrorHandler(400, 'A past date needs "publish now"');
+        live.post_time = backAt;
+    }
     applyStatus(live, status);
     live.update_stack = await logStack(live._id, req.user._id, needApproval ? `Live news submitted for approval (${wanted})` : `Live news created (${status})`);
     await live.save();
@@ -112,7 +133,7 @@ export const updateLiveNews = tryCatch(async (req, res) => {
     const b = req.body;
     const changes = [];
     let submitted = false, approved = false;
-
+    const oldSlug = live.slug;
     if (b.title !== undefined && b.title.trim() && b.title !== live.title) { live.title = b.title.trim(); changes.push('title'); }
     if (b.description !== undefined) { live.description = b.description; changes.push('description'); }
     if (b.imageAlt !== undefined) live.imageAlt = b.imageAlt;
@@ -137,9 +158,18 @@ export const updateLiveNews = tryCatch(async (req, res) => {
         if (live.image || live.imageMedia) { live.image = ''; live.imageMedia = undefined; changes.push('image'); }
     } else if (b.image !== undefined && b.image !== live.image) { live.image = b.image; live.imageMedia = undefined; changes.push('image'); }
 
-    if (b.slug && b.slug !== live.slug) { // only allowed while unpublished, so public URLs never break
-        if (live.post_time) throw new ErrorHandler(400, 'Slug cannot change after the live news has been published');
-        live.slug = await uniqueSlug(LiveNews, await makeSlug(b.slug, { from: 'en' }), live._id);
+    if (b.slug && b.slug !== live.slug) {
+        const wanted = await makeSlug(b.slug, { from: 'en' });
+        if (wanted && wanted !== live.slug) {
+            if (live.post_time) {
+                if (!req.can(P.LIVE_EDIT_SLUG)) throw new ErrorHandler(409, 'You cannot change the URL of this live news');
+                if (live.slugHistory?.includes(wanted)) throw new ErrorHandler(409, 'This story used that link before. Choose a new one');
+                if (await LiveNews.exists({ ...slugFilter(wanted), _id: { $ne: live._id } })) throw new ErrorHandler(409, 'This URL is already used');
+                live.slugHistory = [...(live.slugHistory || []), live.slug];
+                live.slug = wanted;
+            } else live.slug = await freeSlug(wanted, live._id);
+            changes.push(`URL changed from "${oldSlug}" to "${live.slug}"`);
+        }
     }
     // an approver publishes somebody's waiting live news
     if (toBool(b.approve)) {
@@ -150,7 +180,12 @@ export const updateLiveNews = tryCatch(async (req, res) => {
         Object.assign(live, { need_approval: false, requestedStatus: '' }, approvedNow(req));
         approved = true; changes.push(`approved -> ${target}`);
     }
-
+    const backAt = backdateAt(req, b);
+    if (backAt) {
+        if (live.post_time || b.status !== 'live') throw new ErrorHandler(400, 'A past date works only for the first publish');
+        live.post_time = backAt;
+        live.startTime = backAt;
+    }
     if (b.status && b.status !== live.status) {
         if (!['draft', 'scheduled', 'live', 'ended'].includes(b.status)) throw new ErrorHandler(400, 'Invalid status');
         if (['scheduled', 'live'].includes(b.status) && !live.image) throw new ErrorHandler(400, 'Cover image is required');
@@ -178,6 +213,7 @@ export const updateLiveNews = tryCatch(async (req, res) => {
     live.updatedBy = req.user._id;
     live.contentUpdatedAt = new Date();
     await live.save();
+    if (oldSlug !== live.slug) emitLive(oldSlug, 'live_slug_changed', { slug: live.slug });
     pushStack(live.update_stack, req.user._id, `Updated: ${changes.join(', ') || 'no field change'}`);
     res.status(200).json({ success: true, submitted, message: submitted ? 'Sent for approval. It will go live once an authorized person approves it.' : 'Live news updated', live });
     if (submitted) notifyApprovers(req, { perms: [P.LIVE_MANAGE_ANY, P.LIVE_PUBLISH], label: 'Live news', title: live.title, link: `/dashboard/live/${live.slug}` });

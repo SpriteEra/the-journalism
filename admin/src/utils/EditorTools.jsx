@@ -7,7 +7,6 @@ import Embed from "@editorjs/embed";
 import Quote from "@editorjs/quote";
 import Warning from "@editorjs/warning";
 import Table from "@editorjs/table";
-import { uploadImage } from "../api/imagehandle";
 import AlignmentTune from "editor-js-alignment-tune";
 import Delimiter from "@editorjs/delimiter";
 import ColorPicker from "editorjs-color-picker";
@@ -16,28 +15,6 @@ import CustomHyperlink from "./CustomHyperlink";
 import TextBgColor from "./TextBgColor";
 import TextColor from "./TextColor";
 
-const uploadImageByURL = (url) => {
-  return Promise.resolve({
-    success: 1,
-    file: { url },
-  });
-};
-
-const uploadImageByFile = async (file) => {
-  try {
-    const url = await uploadImage(file);
-    return {
-      success: 1,
-      file: { url },
-    };
-  } catch (err) {
-    console.error("Upload failed:", err);
-    return {
-      success: 0,
-      message: "Image upload failed",
-    };
-  }
-};
 
 export const tools = {
   list: {
@@ -64,6 +41,8 @@ export const tools = {
 
   header: {
     class: Header,
+    // needed so links and bold survive in pasted headings
+    inlineToolbar: ["customHyperlink", "bold", "italic", "textColor", "textBgColor"],
     config: {
       placeholder: "Type Heading ....",
       levels: [2, 3, 4],
@@ -82,14 +61,8 @@ export const tools = {
     },
   },
   image: {
-    class: ImageTool,
+    class: ImageTool, // RichEditor replaces this with MediaImageTool
     config: {
-      uploader: {
-        uploadByFile(file) {
-          return uploadImageByFile(file);
-        },
-        uploadByUrl: uploadImageByURL,
-      },
       captionPlaceholder: "Enter a caption...",
     },
   },
@@ -129,11 +102,11 @@ export const tools = {
     },
   },
 
-  table: Table,
+  table: { class: Table, inlineToolbar: true },
   alignmentTune: { class: AlignmentTune },
   delimiter: Delimiter,
   ColorPicker: { class: ColorPicker },
   textColor: { class: TextColor },
   textBgColor: { class: TextBgColor },
-  quote: Quote,
+  quote: { class: Quote, inlineToolbar: true },
 };

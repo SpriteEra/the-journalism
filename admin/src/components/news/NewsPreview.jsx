@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn";
 import { fmtDate } from "../../lib/api";
 import { handleImageError } from "../../utils/imageError";
 import EditorContent from "./EditorContent";
+import PreviewFrame from "./PreviewFrame";
 
 // [id, label, icon, frame width]
 const DEVICES = [
@@ -84,154 +85,160 @@ export default function NewsPreview({ open, onClose, news }) {
         <button type="button" onClick={onClose} aria-label={t("Close")} className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-fg hover:bg-surface-3 focus-ring"><X className="size-5" /></button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-surface-2 p-0 sm:p-6">
-        <div className={cn("mx-auto w-full bg-white text-black transition-[max-width] duration-300 sm:rounded-2xl sm:shadow-pop", frame)}>
-          <main className={cn("grid grid-cols-1 gap-4 px-4 pb-10 pt-6", lg && "grid-cols-8 pt-10")}>
-            <section className={cn(lg && "col-span-6")}>
-              {/* breadcrumb */}
-              <nav aria-label="Breadcrumb" className={cn("mb-3 flex items-center overflow-hidden text-sm lg:text15 leading-normal overflow-x-auto no-scrollbar", lg && "text-sm")}>
-                <span className="flex shrink-0 items-center">{t("Home")}</span>
-                {category && (<><span aria-hidden className="mx-2">/</span><span className="shrink-0">{category}</span></>)}
-                <span aria-hidden className="mx-2">/</span>
-                <span className="truncate text-black">{news.title || "—"}</span>
-              </nav>
+      <div className="min-h-0 flex-1 bg-surface-2 p-0 sm:p-6">
+        <PreviewFrame
+          title={t("Full preview")}
+          onEscape={onClose}
+          className={cn("mx-auto block h-full w-full bg-white transition-[max-width] duration-300 sm:rounded-2xl sm:shadow-pop", frame)}
+        >
+          <div className="min-h-screen bg-white font-khand text-black">
+            <main className={cn("grid grid-cols-1 gap-4 px-4 pb-10 pt-6", lg && "grid-cols-8 pt-10")}>
+              <section className={cn(lg && "col-span-6")}>
+                {/* breadcrumb */}
+                <nav aria-label="Breadcrumb" className={cn("mb-3 flex items-center overflow-hidden text-sm lg:text15 leading-normal overflow-x-auto no-scrollbar", lg && "text-sm")}>
+                  <span className="flex shrink-0 items-center">{t("Home")}</span>
+                  {category && (<><span aria-hidden className="mx-2">/</span><span className="shrink-0">{category}</span></>)}
+                  <span aria-hidden className="mx-2">/</span>
+                  <span className="truncate text-black">{news.title || "—"}</span>
+                </nav>
 
-              <div className={cn(lg && "border border-black/5 p-3")}>
-                <article>
-                  <h1 className={cn("font-bold tracking-[0.01em]", lg ? "text-[45px] leading-12.5" : "text-[32px] leading-[2.625rem]")}>
-                    {news.title || "—"}
-                  </h1>
-                  {news.description && (
-                    <p className={cn("mt-3 leading-relaxed", lg ? "mt-4 text-xl leading-7.5" : "text-lg")}>{news.description}</p>
-                  )}
-
-                  {/* author + date + actions */}
-                  <div className={cn("mt-3 flex flex-col gap-4", lg && "mt-5 flex-row items-center justify-between")}>
-                    <div className="flex items-center justify-between">
-                      {authorName && (
-                        <div className="flex items-stretch gap-3">
-                          <span className="w-1 shrink-0 bg-red-500" aria-hidden />
-                          <div>
-                            <p className={cn("font-bold leading-normal text-black", lg ? "text-[22px]" : "text-xl")}>{authorName}</p>
-                            {authorRole && <p className="-mt-1 text-xs font-medium leading-normal text-black">{authorRole}</p>}
-                          </div>
-                        </div>
-                      )}
-                      {!lg && <FollowOnGoogle label={t("Follow on Google")} />}
-                    </div>
-
-                    <div className={cn("flex items-center gap-x-2 gap-y-3", lg && "gap-x-5")}>
-                      <time dateTime={new Date(publishedAt).toISOString()} className={cn("whitespace-nowrap text-[13px] leading-normal text-black/75", lg && "text-sm")}>
-                        {fmtDate(publishedAt, true)}
-                      </time>
-                      <ShareRow lg={lg} />
-                    </div>
-                  </div>
-                  {/* {places && <p className="mt-2 text-xs text-black/60">{places}</p>} */}
-
-                  {/* hero media (video or image) */}
-                  {(news.banner || (news.isVideo && news.video)) && (
-                    <figure className={cn("mt-4", lg && "mt-5")}>
-                      {news.isVideo && news.video ? (
-                        <div className="aspect-video w-full overflow-hidden bg-black">
-                          <video src={news.video} poster={news.banner || undefined} controls className="size-full" />
-                        </div>
-                      ) : (
-                        <div className="aspect-video w-full overflow-hidden bg-black/5">
-                          <img src={news.banner} alt={news.title || ""} onError={handleImageError} className="size-full object-cover" />
-                        </div>
-                      )}
-                      {news.imageRef && <figcaption className="mt-1.5 text-xs text-black/60">{t("Photo")}: {news.imageRef}</figcaption>}
-                    </figure>
-                  )}
-
-                  <div className={cn(
-                    "mt-4 text-lg leading-7 tracking-[0.02em]",
-                    "[&_p]:mt-4 [&_p]:text-lg [&_p]:leading-7 [&_p]:tracking-[0.02em]",
-                    "",
-                    lg && "text-[22px] leading-[31px] [&_p]:text-[22px] [&_p]:leading-[31px]"
-                  )}>
-                    <EditorContent content={news.content} />
-                  </div>
-                </article>
-
-                {(topics.length > 0 || kw.length > 0) && (
-                  <div className={cn("mt-2.5 border-t border-gray-200 pt-2.5", lg && "mt-4 pt-4")}>
-                    {topics.length > 0 && (
-                      <div className={cn("flex flex-col gap-2 items-baseline gap-x-2 text-base font-medium leading-[31px] tracking-[0.02em]", lg && "gap-y-1 text-lg")}>
-                        <span className="text-black">{t("Topics")}:</span>
-                        <ul className="flex flex-wrap items-baseline gap-x-1">
-                          {topics.map((topic, i) => (
-                            <li key={topic}>
-                              <span className="block rounded-full border px-3 py-1 text-xs leading-normal transition-colors lg:px-4 lg:py-1.5 lg:text-base border-black/15 text-black/60 hover:border-primary hover:text-primary">
-                                {topic}
-                              </span>
-
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                <div className={cn(lg && "border border-black/5 p-3")}>
+                  <article>
+                    <h1 className={cn("font-bold tracking-[0.01em]", lg ? "text-[45px] leading-12.5" : "text-[32px] leading-[2.625rem]")}>
+                      {news.title || "—"}
+                    </h1>
+                    {news.description && (
+                      <p className={cn("mt-3 leading-relaxed", lg ? "mt-4 text-xl leading-7.5" : "text-lg")}>{news.description}</p>
                     )}
-                    {/* {kw.length > 0 && (
+
+                    {/* author + date + actions */}
+                    <div className={cn("mt-3 flex flex-col gap-4", lg && "mt-5 flex-row items-center justify-between")}>
+                      <div className="flex items-center justify-between">
+                        {authorName && (
+                          <div className="flex items-stretch gap-3">
+                            <span className="w-1 shrink-0 bg-red-500" aria-hidden />
+                            <div>
+                              <p className={cn("font-bold leading-normal text-black", lg ? "text-[22px]" : "text-xl")}>{authorName}</p>
+                              {authorRole && <p className="-mt-1 text-xs font-medium leading-normal text-black">{authorRole}</p>}
+                            </div>
+                          </div>
+                        )}
+                        {!lg && <FollowOnGoogle label={t("Follow on Google")} />}
+                      </div>
+
+                      <div className={cn("flex items-center gap-x-2 gap-y-3", lg && "gap-x-5")}>
+                        <time dateTime={new Date(publishedAt).toISOString()} className={cn("whitespace-nowrap text-[13px] leading-normal text-black/75", lg && "text-sm")}>
+                          {fmtDate(publishedAt, true)}
+                        </time>
+                        <ShareRow lg={lg} />
+                      </div>
+                    </div>
+                    {/* {places && <p className="mt-2 text-xs text-black/60">{places}</p>} */}
+
+                    {/* hero media (video or image) */}
+                    {(news.banner || (news.isVideo && news.video)) && (
+                      <figure className={cn("mt-4", lg && "mt-5")}>
+                        {news.isVideo && news.video ? (
+                          <div className="aspect-video w-full overflow-hidden bg-black">
+                            <video src={news.video} poster={news.banner || undefined} controls className="size-full" />
+                          </div>
+                        ) : (
+                          <div className="aspect-video w-full overflow-hidden bg-black/5">
+                            <img src={news.banner} alt={news.title || ""} onError={handleImageError} className="size-full object-cover" />
+                          </div>
+                        )}
+                        {news.imageRef && <figcaption className="mt-1.5 text-xs text-black/60">{t("Photo")}: {news.imageRef}</figcaption>}
+                      </figure>
+                    )}
+
+                    <div className={cn(
+                      "mt-4 text-lg leading-7 tracking-[0.02em]",
+                      "[&_p]:mt-4 [&_p]:text-lg [&_p]:leading-7 [&_p]:tracking-[0.02em]",
+                      "",
+                      lg && "text-[22px] leading-[31px] [&_p]:text-[22px] [&_p]:leading-[31px]"
+                    )}>
+                      <EditorContent content={news.content} />
+                    </div>
+                  </article>
+
+                  {(topics.length > 0 || kw.length > 0) && (
+                    <div className={cn("mt-2.5 border-t border-gray-200 pt-2.5", lg && "mt-4 pt-4")}>
+                      {topics.length > 0 && (
+                        <div className={cn("flex flex-col gap-2 items-baseline gap-x-2 text-base font-medium leading-[31px] tracking-[0.02em]", lg && "gap-y-1 text-lg")}>
+                          <span className="text-black">{t("Topics")}:</span>
+                          <ul className="flex flex-wrap items-baseline gap-x-1">
+                            {topics.map((topic, i) => (
+                              <li key={topic}>
+                                <span className="block rounded-full border px-3 py-1 text-xs leading-normal transition-colors lg:px-4 lg:py-1.5 lg:text-base border-black/15 text-black/60 hover:border-primary hover:text-primary">
+                                  {topic}
+                                </span>
+
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {/* {kw.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-black/55">
                         {kw.map((k) => <span key={k}>#{k}</span>)}
                       </div>
                     )} */}
-                  </div>
-                )}
-
-                {authorName && (
-                  <section
-                    aria-label={t("About the author")}
-                    className={cn(
-                      "mt-4 flex items-start gap-3 rounded-xl border border-gray-200 bg-white p-3 px-2 shadow-[0px_0px_2px_0px_#0000001A]",
-                      sm && "items-center gap-5",
-                      lg && "gap-4 p-5 px-3 shadow-[0px_0px_4px_0px_#0000001A]",
-                      lg && "gap-5" // sm:gap-5 comes later in your CSS than lg:gap-4, so it wins
-                    )}
-                  >
-                    <div className={cn("relative size-21 shrink-0 overflow-hidden rounded-full bg-gray-200", lg && "size-36")}>
-                      {authorImage ? (
-                        <img src={authorImage} alt={authorName} onError={handleImageError} className="size-full object-cover object-top" />
-                      ) : (
-                        <span className="grid size-full place-items-center text-3xl font-bold text-black/40">{authorName.slice(0, 1)}</span>
-                      )}
                     </div>
+                  )}
 
-                    <div className="min-w-0 flex-1">
-                      <p className={cn("text-xs", lg && "text-[15px]")}>{t("About the author")}</p>
-                      <span className={cn("block text-2xl font-bold leading-normal text-black transition-colors hover:text-primary", lg && "text-3xl")}>
-                        {authorName}
-                      </span>
-                      {
-                        authorRole && (
-                          <span className={"text-xs text-red-600"}>
-                            {authorRole}
-                          </span>)
-                      }
-                      {authorBio && (
-                        <p className={cn("line-clamp-2 text-sm leading-snug text-black/65", lg && "mt-1 text-lg leading-6")}>
-                          {authorBio}
-                        </p>
+                  {authorName && (
+                    <section
+                      aria-label={t("About the author")}
+                      className={cn(
+                        "mt-4 flex items-start gap-3 rounded-xl border border-gray-200 bg-white p-3 px-2 shadow-[0px_0px_2px_0px_#0000001A]",
+                        sm && "items-center gap-5",
+                        lg && "gap-4 p-5 px-3 shadow-[0px_0px_4px_0px_#0000001A]",
+                        lg && "gap-5" // sm:gap-5 comes later in your CSS than lg:gap-4, so it wins
                       )}
-                    </div>
-                  </section>
-                )}
-              </div>
-            </section>
+                    >
+                      <div className={cn("relative size-21 shrink-0 overflow-hidden rounded-full bg-gray-200", lg && "size-36")}>
+                        {authorImage ? (
+                          <img src={authorImage} alt={authorName} onError={handleImageError} className="size-full object-cover object-top" />
+                        ) : (
+                          <span className="grid size-full place-items-center text-3xl font-bold text-black/40">{authorName.slice(0, 1)}</span>
+                        )}
+                      </div>
 
-            {/* ad column, desktop only (the frontend renders <SideAds /> here) */}
-            {lg && (
-              <section className="relative col-span-2 min-h-50 space-y-3.5 pt-9">
-                <div className="sticky top-0">
-                  <div className="grid h-[250px] text-center pt-0.5 border bg-black/[0.03] text-xs text-black/40 rounded">
-                    {t("Ad space")}
-                  </div>
+                      <div className="min-w-0 flex-1">
+                        <p className={cn("text-xs", lg && "text-[15px]")}>{t("About the author")}</p>
+                        <span className={cn("block text-2xl font-bold leading-normal text-black transition-colors hover:text-primary", lg && "text-3xl")}>
+                          {authorName}
+                        </span>
+                        {
+                          authorRole && (
+                            <span className={"text-xs text-red-600"}>
+                              {authorRole}
+                            </span>)
+                        }
+                        {authorBio && (
+                          <p className={cn("line-clamp-2 text-sm leading-snug text-black/65", lg && "mt-1 text-lg leading-6")}>
+                            {authorBio}
+                          </p>
+                        )}
+                      </div>
+                    </section>
+                  )}
                 </div>
               </section>
-            )}
-          </main>
-        </div>
+
+              {/* ad column, desktop only (the frontend renders <SideAds /> here) */}
+              {lg && (
+                <section className="relative col-span-2 min-h-50 space-y-3.5 pt-9">
+                  <div className="sticky top-10">
+                    <div className="grid h-[250px] text-center pt-0.5 border bg-black/[0.03] text-xs text-black/40 rounded">
+                      {t("Ad space")}
+                    </div>
+                  </div>
+                </section>
+              )}
+            </main>
+          </div>
+        </PreviewFrame>
       </div>
     </div>,
     document.body

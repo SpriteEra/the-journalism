@@ -13,10 +13,15 @@ const updateStackSchema = new mongoose.Schema(
         },
         updates: [
             {
+                source: {                    // 👈 ADD THIS
+                    type: String,
+                    enum: ['user', 'system'],
+                    default: 'user',
+                },
                 updatedBy: {
                     type: mongoose.Schema.Types.ObjectId,
                     // required: true,
-                    refPath: "updates.$.updatedByModel", // Dynamic ref path based on sibling field
+                    refPath: "updates.updatedByModel", // Dynamic ref path based on sibling field
                 },
                 updatedByModel: {
                     type: String,

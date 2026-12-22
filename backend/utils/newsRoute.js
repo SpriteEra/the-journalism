@@ -2,14 +2,13 @@ import ErrorHandler from './errorHandler.js';
 import News from '../model/news.models.js';
 import Category from '../model/category.model.js';
 import State from '../model/state.model.js';
-import { makeSlug, uniqueSlug } from './slug.js';
+import { makeSlug } from './slug.js';
 import { seoConfig } from '../config/seo.config.js';
-
+import { slugFilter } from './slugQuery.js';
 /**
  * Story URL:   {site}/{section}/news/{slug}      section = the story's PRIMARY category, sub-category or state slug.
  *
  * What is stored on the news (and why):
- *   slug          unique, never changes after publishing (a reader's link must not break when the headline is corrected)
  *   primaryRoute  { kind: 'category'|'subCategory'|'state', ref, slug }  the section chosen by the editor. `ref` is the real reference;
  *                 `slug` is a snapshot of that section's slug so lists can build links without a populate. The snapshot is kept in sync
  *                 by syncRouteSlug() when a category / sub-category / state slug is edited.
@@ -24,9 +23,10 @@ const poolLabel = { category: 'categories', subCategory: 'sub-categories', state
 
 export const makeNewsSlug = async (title) => {
     const base = (await makeSlug(String(title || '').slice(0, 160))).slice(0, 80).replace(/-+$/, '') || 'story';
-    return uniqueSlug(News, base, null, 'slug');
+    let slug = base;
+    for (let i = 2; await News.exists(slugFilter(slug)); i++) slug = `${base}-${i}`;
+    return slug;
 };
-
 /** @returns undefined (not sent) | {kind, id} */
 export const parsePrimaryInput = (input) => {
     if (input === undefined || input === null || input === '') return undefined;

@@ -12,6 +12,7 @@ import { onNewsChanged } from '../utils/newsCache.js';
 import { NotificationService } from './NotificationService.js';
 import { rolesWithPermission } from './access.service.js';
 import { sendNewsNotification } from '../controller/pushnotification.controller.js';
+import { slugFilter } from '../utils/slugQuery.js';
 
 const IST = 'Asia/Kolkata';
 const GRACE_MS = 60_000;                       // "now" means within a minute of now
@@ -86,6 +87,22 @@ export const assertUrlEditable = (news) => {
     if (hasBeenPublished(news)) throw new ErrorHandler(409, 'The URL is locked because this story has already been published');
 };
 
+export const assertSlugEditable = (req, news) => {
+    if (!hasBeenPublished(news)) return;
+    if (news.status !== 'PUBLISHED' || !req.can(P.NEWS_EDIT_SLUG))
+        throw new ErrorHandler(409, 'You cannot change the URL of this story');
+};
+
+export const nextSlugHistory = (news, newSlug) => [
+    ...(news.slugHistory || []).filter((s) => s !== newSlug && s !== news.slug),
+    ...(news.slug ? [news.slug] : []),
+];
+
+export const ensureSlugFree = async (slug, excludeId) => {
+    const taken = await News.exists({ ...slugFilter(slug), ...(excludeId ? { _id: { $ne: excludeId } } : {}) });
+    if (taken) throw new ErrorHandler(409, 'This URL is already used by another story');
+};
+
 /** reporter typed a slug (Hindi is translated like titles are) -> a clean latin slug */
 export const normalizeSlug = async (input) => {
     let s = String(input ?? '').trim();
@@ -96,10 +113,10 @@ export const normalizeSlug = async (input) => {
     return s;
 };
 
-export const ensureSlugFree = async (slug, excludeId) => {
-    const taken = await News.exists({ slug, ...(excludeId ? { _id: { $ne: excludeId } } : {}) });
-    if (taken) throw new ErrorHandler(409, 'This URL is already used by another story');
-};
+// export const ensureSlugFree = async (slug, excludeId) => {
+//     const taken = await News.exists({ slug, ...(excludeId ? { _id: { $ne: excludeId } } : {}) });
+//     if (taken) throw new ErrorHandler(409, 'This URL is already used by another story');
+// };
 
 
 /**

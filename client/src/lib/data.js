@@ -39,8 +39,8 @@ export async function getLiterature() {
  * One story by slug or old news_id. Returns null when it does not exist / is not published.
  * { article, seo:{meta,jsonLd}, canonicalPath, canonicalUrl, more:[card] }
  */
-export async function getArticle(key) {
-  const r = await apiGetOrNull(`/news/get/${encodeURIComponent(key)}`, { revalidate: TTL.article() });
+export async function getArticle(key, { fresh = false } = {}) {
+  const r = await apiGetOrNull(`/news/get/${encodeURIComponent(key)}`, { revalidate: fresh ? 0 : TTL.article() });
   if (!r?.news) return null;
   return {
     article: r.news,
@@ -157,13 +157,14 @@ export async function getStateSections() {
 // ───────────────────────── authors ─────────────────────────
 export async function getAuthor(username) {
   const r = await apiGetOrNull(`/authors/${encodeURIComponent(username)}`, { revalidate: 120 });
+  if (r?.redirect) return { redirectTo: r.slug };
   return r?.author ? { author: r.author, seo: r.seo || {} } : null;
 }
 
 /** the stories one author published, newest first: { items:[card], hasMore, page } */
 export async function getAuthorNews(username, { page = 1, limit = 12 } = {}) {
   const r = await safe(apiGet(`/authors/${encodeURIComponent(username)}/news`, { params: { page, limit }, revalidate: 30 }), { news: [], hasMore: false });
-  return { items: toCards(r.news), hasMore: Boolean(r.hasMore), page: r.page || page };
+  return { items: toCards(r.news || []), hasMore: Boolean(r.hasMore), page: r.page || page };
 }
 
 // ───────────────────────── videos & shorts ─────────────────────────

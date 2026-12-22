@@ -14,6 +14,7 @@ import UpdateStack from "../model/updatedstack.model.js";
 import { NotificationService } from "../service/NotificationService.js";
 import { P } from "../config/permissions.js";
 import { onNewsChanged } from "../utils/newsCache.js";
+import { releaseVideo } from "../service/video/release.js";
 
 
 
@@ -356,6 +357,7 @@ const deleteHandlers = {
         if (data.banner) {
             await deleteImage(data.banner);
         }
+        await releaseVideo(data.video, { newsId: data._id });
         await News.findByIdAndDelete(docId);
     },
 
@@ -401,7 +403,7 @@ const deleteHandlers = {
         if (video.sourceType === 'upload' && video.thumbnail) {
             await deleteImage(video.thumbnail);
         }
-        // TODO: delete the uploaded video file too (video.storageProvider / video.storageKey) with your media-server helper
+        if (video.sourceType === 'upload' && video.videoUrl) await deleteImage(video.videoUrl);
         await ShortVideo.findByIdAndDelete(docId);
     },
 };

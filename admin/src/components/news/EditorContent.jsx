@@ -1,5 +1,6 @@
 import sanitizeHtml from "sanitize-html";
 import { InstagramFrame, TweetFrame } from "./SocialFrames";
+import { Fragment } from "react";
 
 /**
  * Renders the story body (EditorJS blocks written in the admin panel) with the site's typography.
@@ -218,14 +219,14 @@ export default function EditorContent({ content, afterBlock }) {
             const url = d.file?.url || d.url;
             const cap = text(d.caption).trim();
             node = url ? (
-              <figure className={`my-5 ${d.withBackground ? "bg-gray-100 p-3 sm:p-5" : ""}`}>
-                <div className={`relative aspect-video w-full overflow-hidden bg-gray-200 ${d.withBorder ? "border-2 border-gray-400" : "border border-gray-200"}`}>
+              <figure className={`my-5 ${d.withBackground ? "bg-gray-100" : ""}`}>
+                <div className={`relative aspect-video w-full overflow-hidden bg-gray-200 ${d.withBorder ? "border border-gray-400" : ""}`}>
                   <img
                     src={url}
                     alt={cap}
                     loading="lazy"
                     decoding="async"
-                    className="absolute inset-0 size-full object-contain"
+                    className="w-full aspect-video "
                   />
                 </div>
                 {cap && <figcaption className="rounded-b-md bg-[#f2f2f2] p-1 text-center text-[15px]">{cap}</figcaption>}
@@ -357,10 +358,9 @@ export default function EditorContent({ content, afterBlock }) {
         }
 
         return (
-          <div key={i}>
+          <Fragment key={i}>
             {node}
-            {[].concat(afterBlock || []).filter((a) => a && a.index === i).map((a, k) => <div key={k}>{a.node}</div>)}
-          </div>
+          </Fragment>
         );
       })}
     </>

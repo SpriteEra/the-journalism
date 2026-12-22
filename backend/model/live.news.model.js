@@ -35,6 +35,8 @@ const liveNewsSchema = new Schema({
     author: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     credit: { type: Schema.Types.ObjectId, ref: 'User', default: null },   // optional byline shown on the website instead of `author`
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    slugHistory: { type: [String], default: undefined },
+
     seo: { type: seoSchema, default: () => ({}) },
     activity: {
         total_reads: { type: Number, default: 0 },
@@ -69,4 +71,5 @@ liveNewsSchema.index({ author: 1, createdAt: -1 });
 liveNewsSchema.index({ credit: 1, createdAt: -1 }, { sparse: true });
 liveNewsSchema.index({ isDeleted: 1, need_approval: 1, createdAt: -1 })
 liveNewsSchema.index({ imageMedia: 1 }, { sparse: true });
+liveNewsSchema.index({ slugHistory: 1 }, { sparse: true });
 export default mongoose.model('LiveNews', liveNewsSchema);

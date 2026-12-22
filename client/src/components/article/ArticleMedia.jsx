@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { Play } from "lucide-react";
+import VideoPlayer from "./VideoPlayer";
 
 /**
  * Hero media for an article: image, YouTube video, or direct video file.
@@ -98,14 +99,7 @@ const ArticleMedia = ({ media, priority = true, className = "" }) => {
                 )}
 
                 {type === "video" && !yt && (
-                    <video
-                        src={src}
-                        poster={poster}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="absolute inset-0 size-full bg-black object-contain"
-                    />
+                    <VideoPlayer key={src} src={src} poster={poster} title={alt || undefined} />
                 )}
             </div>
 

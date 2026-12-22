@@ -398,7 +398,7 @@ export const getNewsByTaxonomy = tryCatch(async (req, res) => {
 });
 
 export const getHomeSectionsPublic = tryCatch(async (req, res) => {
-    const sections = await cached('home:sections', 120, async () => {
+    const sections = await cached('home:sections:public', 120, async () => {
         const rows = await HomeSection.find({ isActive: true }).sort({ order: 1 }).lean();
         const built = await Promise.all(rows.map(async (s) => {
             const target = await resolveFilter(s);
@@ -425,17 +425,20 @@ const TAXONOMY_POPULATE = [
 export const getSingleNews = tryCatch(async (req, res, next) => {
     const key = String(req.params.news_id || '').slice(0, 200);
 
-    const news = await News.findOne({ $or: [{ slug: key }, { news_id: key }] })
+    const findStory = (filter) => News.findOne(filter)
         .select('news_id slug primaryRoute title description content tags banner location post_time contentUpdatedAt createdAt updatedAt imageRef isVideo isPublished isDeleted draft video ref_reporter seo relatedNews category subCategory state district author credit -_id')
         .populate(TAXONOMY_POPULATE)
         .populate('author', 'fullName about designation profile profileUrl username')
         .populate('credit', 'fullName about designation profile profileUrl username')
-        .populate(
-            {
-                path: 'relatedNews', match: { ...PUBLIC_Q },
-                select: 'news_id slug primaryRoute.slug title seo.metaTitle banner -_id'
-            })
+        .populate({
+            path: 'relatedNews', match: { ...PUBLIC_Q },
+            select: 'news_id slug primaryRoute.slug title seo.metaTitle banner -_id',
+        })
         .lean();
+
+    // current slug / news_id first, old slugs only when that misses
+    let news = await findStory({ $or: [{ slug: key }, { news_id: key }] });
+    if (!news) news = await findStory({ ...PUBLIC_Q, slugHistory: key });
 
     if (!news) return next(new ErrorHandler(404, "News not found"));
     if (news.draft || news.isDeleted || !news.isPublished) return res.status(404).json({ message: "News not available" });
@@ -454,13 +457,20 @@ export const getSingleNews = tryCatch(async (req, res, next) => {
         updatedAt: news.updatedAt,
     };
 
-    // breadcrumb + JSON-LD section use the first category, and the first sub-category that sits under it
-    const primary = news.category?.[0];
-    const primarySub = (news.subCategory || []).find((s) => String(s.parent) === String(primary?._id)) || news.subCategory?.[0];
-    const section = primary?.name;
+    // breadcrumb + JSON-LD use the primary section of the URL
+    const route = news.primaryRoute || {};
+    const list = route.kind === 'state' ? news.state : route.kind === 'subCategory' ? news.subCategory : news.category;
+    const matched = (list || []).find((s) => s.slug === route.slug);
+    const chosen = matched || news.category?.[0];
+    const kind = matched ? route.kind : 'category';
+    const section = chosen?.displayName || chosen?.name || chosen?.state;
+
     const breadcrumbs = [{ name: 'Home', url: seoConfig.siteUrl() || '/' }];
-    if (primary) breadcrumbs.push({ name: primary.name, url: buildUrl('category', { slug: primary.slug }) });
-    if (primarySub) breadcrumbs.push({ name: primarySub.name, url: buildUrl('category', { slug: primarySub.slug }) });
+    if (kind === 'subCategory') {
+        const parent = (news.category || []).find((c) => String(c._id) === String(chosen.parent));
+        if (parent) breadcrumbs.push({ name: parent.name, url: buildUrl('category', { slug: parent.slug }) });
+    }
+    if (chosen) breadcrumbs.push({ name: section, url: buildUrl(kind === 'state' ? 'state' : 'category', { slug: chosen.slug }) });
     const news_id = news.news_id;
     const url = newsUrl(news);
     breadcrumbs.push({ name: seoData.breadcrumbTitle || news.title, url });
@@ -537,15 +547,13 @@ const MAIN_FIELDS = 'title slug image imageAlt description content tags status s
 const PUBLIC_STATUS = ['live', 'ended'];
 
 export const getLiveNewsBySlug = tryCatch(async (req, res) => {
-    const live = await LiveNews.findOne(
-        {
-            slug: req.params.slug.toLowerCase(),
-            ...PUBLIC_Q,
-            status: { $in: PUBLIC_STATUS }
-        })
+    const key = req.params.slug.toLowerCase();
+    const find = (filter) => LiveNews.findOne({ ...filter, ...PUBLIC_Q, status: { $in: PUBLIC_STATUS } })
         .populate('author', 'fullName about designation profile username')
         .populate('credit', 'fullName about designation profile username')
         .select(`${MAIN_FIELDS} credit seo`).lean();
+
+    const live = (await find({ slug: key })) || (await find({ slugHistory: key }));
 
     if (!live)
         throw new ErrorHandler(404, 'Live news not found');

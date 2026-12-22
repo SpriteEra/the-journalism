@@ -49,6 +49,7 @@
     "i18next": "^26.4.4",
     "javascript-time-ago": "^2.5.12",
     "lucide-react": "^0.503.0",
+    "marked": "^18.4.3",
     "next": "^16.0.7",
     "react": "^19.2.1",
     "react-date-range": "^2.0.1",

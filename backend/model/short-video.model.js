@@ -26,7 +26,7 @@ const shortVideoSchema = new Schema({
     size: { type: Number, default: 0 },                            // bytes
     width: { type: Number, default: 0 },
     height: { type: Number, default: 0 },
-
+    processing: { type: String, enum: ['', 'processing', 'ready', 'failed'], default: '' },
     thumbnail: { type: String, default: '' },
     duration: { type: Number, default: 0 },                        // seconds (0 when unknown)
 
@@ -59,6 +59,8 @@ const shortVideoSchema = new Schema({
     rejected_reason: { type: String, default: '', maxLength: 300 },
     rejected_by: { type: Schema.Types.ObjectId, ref: 'User' },
     rejected_at: { type: Date },
+    update_stack: { type: Schema.Types.ObjectId, ref: 'UpdateStack' },
+
 }, { timestamps: true });
 
 shortVideoSchema.pre('validate', function () {

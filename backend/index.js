@@ -11,7 +11,12 @@ import { expireFeatured } from './utils/featured.js';
 import { onNewsChanged } from './utils/newsCache.js';
 import { startNewsScheduler } from './service/newsWorkflow.js';
 import { logger, purgeOldLogFiles } from './utils/logger.js';
+import { startYoutubeWebhook } from './service/youtubeWebhook.service.js';
 
+import { startVideoWorker } from './service/video/worker.js';
+
+
+if (process.env.VIDEO_WORKER_INLINE === 'true') startVideoWorker();
 const removed = purgeOldLogFiles();
 if (removed) logger.info(`Removed ${removed} old log file(s)`);
 
@@ -39,7 +44,8 @@ app.log.info(`Worker ${process.pid} - Fastify server is running on port ${PORT}`
 
 // background jobs
 startNewsScheduler();                                                   // publishes SCHEDULED news when their time comes (every minute, safe on every worker)
-startYoutubeCron();                                                     // YT_AUTO_SYNC=true -> videos + shorts
+startYoutubeCron();
+startYoutubeWebhook();                                                // YT_AUTO_SYNC=true -> videos + shorts
 cron.schedule('* * * * *', () => promoteScheduledLive().catch((err) => app.log.error({ err }, 'promoteScheduledLive failed')));
 
 cron.schedule('*/5 * * * *', () => expireFeatured()

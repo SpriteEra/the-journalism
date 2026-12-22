@@ -22,6 +22,23 @@
 
 const LINK_CLASS = "cdx-custom-link";
 const PREVIEW_CACHE = new Map(); // url -> Promise
+// red + underlined for every link inside the editor (pasted or added with the tool)
+const LINK_STYLE_ID = "cdx-link-style";
+function ensureLinkStyle() {
+  if (document.getElementById(LINK_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = LINK_STYLE_ID;
+  style.textContent = `
+    .codex-editor .ce-block a[href] {
+      color: #dc2626 !important;
+      text-decoration: underline !important;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .codex-editor .ce-block a[href]:hover { color: #b91c1c !important; }
+  `;
+  document.head.appendChild(style);
+}
 
 async function defaultFetchPreview(url) {
   const res = await fetch(
@@ -82,6 +99,7 @@ class LinkPreviewController {
   start() {
     if (this.started) return;
     this.started = true;
+    ensureLinkStyle();                      // <-- add this line
     document.addEventListener("mouseover", this.onOver);
     window.addEventListener("scroll", this.onScroll, true);
     this.log("started");
@@ -127,8 +145,10 @@ class LinkPreviewController {
 
   getEditorAnchor(target) {
     const el = target && target.nodeType === 1 ? target : target?.parentElement;
-    const a = el?.closest?.(`a.${LINK_CLASS}`);
-    return a && a.closest(".codex-editor") ? a : null;
+    const a = el?.closest?.("a[href]");     // any link, not only ones with our class
+    if (!a || !a.closest(".codex-editor")) return null;
+    if (a.closest(".ce-toolbar, .ce-inline-toolbar")) return null;
+    return a;
   }
 
   onOver(e) {
@@ -544,11 +564,10 @@ export default class CustomHyperlink {
     this.button.classList.add(this.api.styles.inlineToolButton);
     return this.button;
   }
-
   surround(range) {
     if (!range) return;
 
-    const existingLink = this.api.selection.findParentTag(this.tag, this.class);
+    const existingLink = this.api.selection.findParentTag(this.tag);   // <-- no this.class
     if (existingLink) {
       this.removeInput();
       ensureController(this.config).unlink(existingLink);
@@ -558,7 +577,7 @@ export default class CustomHyperlink {
   }
 
   checkState() {
-    const anchor = this.api.selection.findParentTag(this.tag, this.class);
+    const anchor = this.api.selection.findParentTag(this.tag);         // <-- no this.class
     this.button.classList.toggle(this.api.styles.inlineToolButtonActive, !!anchor);
   }
 

@@ -13,6 +13,9 @@ import { syncYoutube, getSyncStatus, parseYoutubeId, fetchYoutubeMeta, isShort }
 import { buildTaxonomyFilter, escapeRegex, findTaxonomyByName, resolveNewsTaxonomy } from '../utils/newsTaxonomy.js';
 import { resolveNewsTags } from '../utils/newsTags.js';
 import { notifyApprovers, notifyAuthor, logApproval, approvalCleared } from '../utils/approval.js';
+import { onNewsChanged } from '../utils/newsCache.js';
+import { isAsyncVideo, reserveVideo, queueVideo } from '../service/video/queue.js';
+
 
 export const MAX_PINNED = 10;
 const KINDS = ['short', 'video'];
@@ -73,7 +76,11 @@ export const uploadShortVideo = tryCatch(async (req, res) => {
         if (meta.duration && meta.duration > MAX_SHORT_SECONDS) throw new ErrorHandler(400, `Shorts can be at most ${MAX_SHORT_SECONDS / 60} minutes long. Add long videos from YouTube news.`);
         const kind = 'short';
 
-        const uploaded = filePath ? await uploadVideoFromPath(filePath, file.name, file.mimetype) : { success: false };
+        const queued = filePath && isAsyncVideo() ? reserveVideo() : null;
+        const uploaded = queued ? { url: queued.url, key: queued.key, provider: 'cloudflare-r2' }
+            : filePath ? await uploadVideoFromPath(filePath, file.name, file.mimetype) : { success: false };
+
+
         const videoUrl = uploaded?.url || uploaded?.downloadUrl || (typeof uploaded === 'string' ? uploaded : '');
         if (!videoUrl && !uploaded?.hlsUrl) throw new ErrorHandler(502, `Video upload failed: ${uploaded?.message || 'no url returned'}`);
 
@@ -96,10 +103,17 @@ export const uploadShortVideo = tryCatch(async (req, res) => {
         });
         doc.update_stack = (await stackFor(doc._id, req.user._id, `Video uploaded (${statusLabel(publishNow, draft)})`))._id;
 
-        await doc.save();
+        if (queued) Object.assign(doc, { processing: 'processing', isPublished: false, publishedAt: undefined });
 
-        res.status(201).json({ success: true, message: publishNow ? 'Video published' : 'Video saved', video: doc });
-        if (publishNow) onNewsChanged();
+        await doc.save();
+        if (queued) {
+            try { await queueVideo({ videoId: doc._id, tempFilePath: filePath, key: queued.key, publishOnDone: publishNow }); }
+            catch (e) { await doc.deleteOne(); throw e; }
+        }
+
+        const message = queued ? 'Video uploaded, processing now' : publishNow ? 'Video published' : 'Video saved';
+        res.status(201).json({ success: true, message, video: doc });
+        if (publishNow && !queued) onNewsChanged();
 
         if (doc.need_approval) notifyApprovers(req, { perms: [P.VIDEO_APPROVE], label: 'Short video', title: doc.title, link: reviewLink(doc.slug) });
 
@@ -281,7 +295,12 @@ export const getShortVideoAdmin = tryCatch(async (req, res) => {
 export const updateShortVideo = tryCatch(async (req, res) => {
     const v = await findEditable(req);
     const b = req.body || {};
+    const changesPublishState = (b.approve !== undefined && toBool(b.approve)) || (b.draft !== undefined && toBool(b.draft) !== v.draft);
+    if (v.processing && v.processing !== 'ready' && changesPublishState) {
+        throw new ErrorHandler(409, v.processing === 'failed' ? 'Video processing failed. Delete it and upload again.' : 'Video is still processing. Try again shortly.');
+    }
     const changes = [];
+
     if (b.title !== undefined) { if (!String(b.title).trim()) throw new ErrorHandler(400, 'Title cannot be empty'); if (v.title !== b.title.trim()) { v.title = b.title.trim(); changes.push('title'); } }
     if (b.description !== undefined && v.description !== b.description) { v.description = b.description; changes.push('description'); }
     if (b.kind !== undefined) { if (!KINDS.includes(b.kind)) throw new ErrorHandler(400, 'kind must be short or video'); if (v.kind !== b.kind) { v.kind = b.kind; changes.push('kind'); } }

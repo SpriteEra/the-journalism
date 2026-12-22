@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import SideAds from "@/components/ads/SideAds";
 import ArticleBreadCrumb from "@/components/article/ArticleBreadCrumb";
 import JsonLd from "@/components/common/JsonLd";
@@ -14,13 +14,18 @@ const clean = (s, n = 155) => {
   const t = (s || "").replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
 };
-
+const redirectIfOld = (requested, current) => {
+  if (current !== decodeURIComponent(requested)) {
+    permanentRedirect(`/live/${encodeURIComponent(current)}`); // encoded, so Hindi slugs are safe
+  }
+};
 export async function generateMetadata({ params }) {
   const { slug } = await params;
   const data = await getLive(decodeURIComponent(slug));
   if (!data) return { title: "लाइव ख़बर नहीं मिली", robots: { index: false, follow: false } };
 
   const { live, seo } = data;
+  redirectIfOld(slug, data.live.slug);
   const meta = seo?.meta || {};
   const title = meta.title || live.title;
   const description = clean(meta.description || live.caption) || `${live.title}: ${siteName()} पर देखें लाइव अपडेट।`;
@@ -56,6 +61,7 @@ export default async function LivePage({ params }) {
   const { slug } = await params;
   const data = await getLive(decodeURIComponent(slug));
   if (!data) notFound();
+  redirectIfOld(slug, data.live.slug);
   const { live, seo } = data;
 
   const breadcrumb = [{ label: "होम", href: "/" }, { label: "लाइव न्यूज़", href: "/live" }];

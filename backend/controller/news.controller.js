@@ -32,9 +32,11 @@ import { attachPrimaryName } from "../utils/primaryRoutes.js";
 import { notifyApprovers } from "../utils/approval.js";
 import { NEWS_STATUS, decideStatus, logEntry } from "../utils/newsStatus.js";
 import {
-    abilities, afterLive, assertUrlEditable, ensureSlugFree, hasBeenPublished, hasWhen, isAdmin, normalizeSlug,
+    abilities, afterLive, assertSlugEditable, assertUrlEditable, ensureSlugFree, hasBeenPublished, hasWhen, isAdmin, nextSlugHistory, normalizeSlug,
     publishStoryNow, resolveWhen, transitionNews,
 } from "../service/newsWorkflow.js";
+import { slugFilter } from "../utils/slugQuery.js";
+import { releaseVideo } from "../service/video/release.js";
 
 const PUBLIC_Q = { draft: false, isPublished: true, isDeleted: false };
 const CARD_FIELDS = 'news_id slug primaryRoute.slug title description location post_time banner isVideo -_id author credit';
@@ -356,7 +358,7 @@ export const getNewsXMLData = tryCatch(async (req, res, next) => {
         isDeleted: false
     })
         .sort({ post_time: -1 })
-        .select('news_id title post_time createdAt updatedAt contentUpdatedAt -_id')
+        .select('news_id slug primaryRoute.slug title post_time createdAt updatedAt contentUpdatedAt -_id')
         .limit(1000)
         .exec();
 
@@ -375,7 +377,7 @@ export const getGoogleNewsXMLData = tryCatch(async (req, res, next) => {
             post_time: { $gte: twoDaysAgo },                       // the publish date (index pub_time), not the day it was written
         })
             .sort({ post_time: -1 })
-            .select('news_id title post_time createdAt updatedAt contentUpdatedAt -_id')
+            .select('news_id slug primaryRoute.slug title post_time createdAt updatedAt contentUpdatedAt -_id')
             .limit(1000)
             .exec();
 
@@ -692,8 +694,11 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     const primaryIn = parsePrimaryInput(b.primaryRoute);
     let primaryNext = null;
     if (urlLocked) {
-        // the section in the URL never follows the categories again, even if the editor removes that category from the story
-        if (primaryIn && String(primaryIn.id) !== String(news.primaryRoute?.ref)) assertUrlEditable(news);
+        // changes only when the editor picks a different section, never because categories changed
+        if (primaryIn && String(primaryIn.id) !== String(news.primaryRoute?.ref)) {
+            assertSlugEditable(req, news);
+            primaryNext = await pickPrimary({ input: primaryIn, categoryIds: finalCategory, subCategoryIds: finalSubCategory, stateIds: finalState });
+        }
     } else {
         const keepStored = news.primaryRoute?.ref && !primaryIn ? { kind: news.primaryRoute.kind, id: String(news.primaryRoute.ref) } : undefined;
         try {
@@ -732,11 +737,16 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
 
     // slug: typed by the reporter, or rebuilt from the new title on request, or created for very old stories - never after the first publish
     if (b.slug !== undefined && String(b.slug).trim()) {
-        const wanted = await normalizeSlug(b.slug);
-        if (wanted !== news.slug) {
-            assertUrlEditable(news);
-            await ensureSlugFree(wanted, news._id);
-            updateData.slug = wanted; changes.push(`URL changed from "${news.slug || ''}" to "${wanted}"`);
+        if (String(b.slug).trim() !== news.slug) {
+            const wanted = await normalizeSlug(b.slug);
+            if (wanted !== news.slug) {
+                if (news.slugHistory?.includes(wanted)) throw new ErrorHandler(409, 'This story used that link before. Choose a new one');
+                assertSlugEditable(req, news);
+                await ensureSlugFree(wanted, news._id);
+                if (urlLocked) updateData.slugHistory = nextSlugHistory(news, wanted);
+                updateData.slug = wanted;
+                changes.push(`URL changed from "${news.slug || ''}" to "${wanted}"`);
+            }
         }
     } else if (!news.slug || (toBool(b.regenerateSlug) && !urlLocked && title !== news.title)) {
         if (news.slug) assertUrlEditable(news);
@@ -799,6 +809,7 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     updateData.contentUpdatedAt = now;
     updateData.updatedBy = actorId;
     const oldBanner = news.banner;
+    const oldVideo = news.video;
     const oldBannerMedia = news.bannerMedia;                                 // a library image's file is shared: never deleted from here
     const becameLive = decision.to === 'PUBLISHED' && cur !== 'PUBLISHED';
     const firstLive = becameLive && !news.firstPublishedAt;
@@ -808,7 +819,10 @@ export const updateNewsByReporter = tryCatch(async (req, res) => {
     const entries = (statusChanged || scheduleMoved) ? applyDecision(news, decision, { req, now }) : [];
     for (const e of entries) news.statusLog.push(e);
     await saveNews(news);
-
+    if (updateData.video !== undefined) {
+        releaseVideo(oldVideo, { newUrl: news.video, newsId: news._id })
+            .catch((e) => console.error('Old video cleanup failed:', e.message));
+    }
 
     if (featureNow) await unfeatureOthers(news._id);
     if (uploadedBanner && oldBanner && !oldBannerMedia) deleteImage(oldBanner).catch(() => { });   // old image goes only after the new save succeeded
@@ -1156,18 +1170,28 @@ export const getNewsStatusLog = tryCatch(async (req, res) => {
     return res.status(200).json({ success: true, status: news.status, derived: true, log: derived });
 });
 
-/** GET /admin/news-slug-check?slug=&news_id=  -live "is this URL free?" while the reporter types. Never says "free" for a locked story. */
+/** GET /admin/news-slug-check?slug=&news_id=  -live "is this URL free?" while the reporter types */
 export const checkNewsSlug = tryCatch(async (req, res) => {
     if (!req.can(P.NEWS_CREATE) && !req.can(P.NEWS_UPDATE_OWN) && !req.can(P.NEWS_UPDATE_ANY)) throw new ErrorHandler(403, 'You cannot write news');
+
     let current = null;
     if (req.query.news_id) {
         current = await News.findOne({ news_id: String(req.query.news_id) }).select('_id slug status firstPublishedAt author isDeleted').lean();
         if (!current || current.isDeleted) throw new ErrorHandler(404, 'News not found');
         assertOwnOrAny(req, current.author, P.NEWS_UPDATE_OWN, P.NEWS_UPDATE_ANY);
-        if (hasBeenPublished(current)) return res.status(200).json({ success: true, locked: true, available: false, slug: current.slug, message: 'The URL is locked because this story has already been published' });
+        if (hasBeenPublished(current) && !(current.status === 'PUBLISHED' && req.can(P.NEWS_EDIT_SLUG)))
+            return res.status(200).json({ success: true, locked: true, available: false, slug: current.slug, message: 'The URL of this story is locked' });
     }
+
     const slug = await normalizeSlug(req.query.slug);
-    const taken = await News.exists({ slug, ...(current ? { _id: { $ne: current._id } } : {}) });
+
+    // ↓ the new block
+    if (current) {
+        const usedBefore = await News.exists({ _id: current._id, slugHistory: slug });
+        if (usedBefore) return res.status(200).json({ success: true, locked: false, slug, available: false, message: 'This story used that link before. Choose a new one' });
+    }
+
+    const taken = await News.exists({ ...slugFilter(slug), ...(current ? { _id: { $ne: current._id } } : {}) });
     return res.status(200).json({ success: true, locked: false, slug, available: !taken });
 });
 

@@ -70,6 +70,8 @@ export const newsSchema = new mongoose.Schema({
         type: Boolean,
         default: false,
     },
+    slugHistory: { type: [String], default: undefined },
+
     updatedBy: {
         type: Schema.Types.ObjectId,
         ref: 'User'
@@ -219,7 +221,7 @@ newsSchema.index({ updatedAt: -1 }, { partialFilterExpression: { need_approval: 
 newsSchema.index({ bannerMedia: 1 }, { sparse: true, name: 'banner_media' });
 // news_id and slug are unique through their field definitions.
 // The old text index is removed on purpose: search uses regex, which never reads a text index, but a text index is written on every save.
-
+newsSchema.index({ slugHistory: 1 }, { sparse: true, name: 'slug_history' });
 // ── Business rules that must hold for every saved document ───────────────────
 // A published (non-draft) news needs at least one category. The check runs for new documents and whenever the
 // category list or the draft flag changes, so old rows are never blocked by unrelated saves (views counter, etc.).

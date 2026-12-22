@@ -8,7 +8,6 @@ import secureJson from 'secure-json-parse';
 import path from 'node:path';
 import fs from 'node:fs';
 import mongoose from 'mongoose';
-
 import ErrorThrow from './middleware/Errors.js';
 import replyHelpers from './plugins/reply.js';
 import uploads from './plugins/uploads.js';
@@ -31,6 +30,7 @@ import reporterPerformanceRouter from './router/reporter.performance.routes.js';
 import roleRouter from './router/role.routes.js';
 import { mediaAdminRouter } from './router/media.routes.js';
 import { shortVideoAdminRouter, shortVideoUploadRouter } from './router/short-video.routes.js';
+import { newsVideoRouter } from './router/news-video.routes.js';
 import { seoRootRouter, seoApiRouter } from './router/seo.routes.js';
 import activityLog from './plugins/activityLog.js';
 import activityLogRouter from './router/activitylog.routes.js';
@@ -39,6 +39,7 @@ import { logger as appLogger } from './utils/logger.js';
 
 import { loggerOptions } from './utils/logger.js';
 import PublicRouter from './router/public.routes.js';
+import { youtubeWebhookRoutes } from './router/yt.webhook.routes.js';
 // the allowed browser origins. Outside production the usual local dev servers are allowed too, so a missing .env value never shows up
 // as a mysterious "CORS error".
 const DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:3000', 'http://127.0.0.1:3000'];
@@ -122,11 +123,12 @@ export async function buildApp({ logger, sockets = true } = {}) {
     app.register(PublicRouter, { prefix: '/api/v1/' });
     app.register(pushNotificationRouter, { prefix: '/api/v1' });
     app.register(YtRouter, { prefix: '/api/v1/yt' });
+    app.register(youtubeWebhookRoutes, { prefix: '/webhook/youtube' });
     // app.register(AdvertisementRoutes, { prefix: '/api/v1/ads' });
 
     for (const plugin of [
         adminRoutes, userRoute, scheduleNewsRouter, analyticsRouter, TitleAdvertisementRoutes, eventNewsRouter,
-        taxonomyAdminRouter, tagAdminRouter, liveAdminRouter, reporterPerformanceRouter, roleRouter, activityLogRouter, shortVideoAdminRouter, shortVideoUploadRouter, mediaAdminRouter,
+        taxonomyAdminRouter, tagAdminRouter, liveAdminRouter, reporterPerformanceRouter, roleRouter, activityLogRouter, shortVideoAdminRouter, shortVideoUploadRouter, mediaAdminRouter, newsVideoRouter,
     ]) app.register(plugin, { prefix: '/api/v1/admin' });
     app.register(SpriteEraServiceRouter, { prefix: '/api/v1/admin/spriteera-service' });
 

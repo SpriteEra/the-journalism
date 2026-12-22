@@ -84,6 +84,11 @@ const buildForm = (b, { newsId, intent = "publish", ...opts } = {}) => {
     if (slug) fd.append("slug", slug);                      // empty = the server makes it from the title
     if (opts.regenerateSlug) fd.append("regenerateSlug", "true");
   }
+  else if (opts.canEditSlug) {
+    if (b.primaryRoute?.id) fd.append("primaryRoute", JSON.stringify(b.primaryRoute));
+    const slug = String(b.slug || "").trim();
+    if (slug) fd.append("slug", slug);
+  }
   fd.append("relatedNews", JSON.stringify((b.related || []).map((r) => r.news_id)));          // internal links, max 5
   if (b.feature?.enabled) fd.append("featured", JSON.stringify({ enabled: true, until: fromIstInput(b.feature.until).toISOString(), replace: Boolean(opts.replaceFeatured) }));
   else if (b.featured?.isFeatured) fd.append("featured", JSON.stringify({ enabled: false }));
@@ -149,6 +154,9 @@ const PublishForm = () => {
   const isLiveStory = status === "PUBLISHED";
   // the link is free to change until the first publish; after that it is locked for everybody
   const urlLocked = Boolean(blog.urlLocked) || isLiveStory || isArchived;
+  const canEditSlug = isLiveStory && can("news.edit_slug");
+  const slugLocked = urlLocked && !canEditSlug;
+
   const [regenerateSlug, setRegenerateSlug] = useState(false);
   const [slugCheck, setSlugCheck] = useState({ state: "idle", message: "" });
   const slug = blog.slug || "";
@@ -169,7 +177,7 @@ const PublishForm = () => {
   }, [title, slug, urlLocked, isNewStory, news_id]);
 
   useEffect(() => {
-    if (urlLocked || !slug.trim()) { setSlugCheck({ state: "idle", message: "" }); return undefined; }
+    if (slugLocked || !slug.trim()) { setSlugCheck({ state: "idle", message: "" }); return undefined; }
     setSlugCheck({ state: "checking", message: "" });
     const id = setTimeout(async () => {
       try {
@@ -178,7 +186,7 @@ const PublishForm = () => {
       } catch (e) { setSlugCheck({ state: "error", message: errMsg(e, "Could not check the link") }); }
     }, 500);
     return () => clearTimeout(id);
-  }, [slug, urlLocked, isNewStory, news_id]);
+  }, [slug, slugLocked, isNewStory, news_id]);
 
   const { data: featuredNow } = useFeaturedCurrent(can("news.feature"));
   const cats = useCategories(); const states = useStates(); const districts = useDistricts();
@@ -249,10 +257,18 @@ const PublishForm = () => {
 
   // "Other / Anya" is never offered as a choice
   const routeOptions = useMemo(() => routeAll.filter((o) => !o.hidden), [routeAll]);
-  const primary = routeOptions.find((o) => o.kind === blog.primaryRoute?.kind && o.id === blog.primaryRoute?.id) || routeOptions[0];
+  const storedId = blog.primaryRoute?.id || blog.primaryRoute?.ref;
+  const current = routeAll.find((o) => o.kind === blog.primaryRoute?.kind && o.id === storedId);
+  const primary = current || (urlLocked ? null : routeOptions[0]);
+  const linkBase = primary || routeAll[0] || blog.primaryRoute;
 
-  // when only "Other" is chosen there is nothing to pick, but the link still uses it
-  const linkBase = primary || routeAll[0];
+  const savedPath = blog.path || "";                       // the link that is live now
+  const savedSlug = savedPath.split("/").pop();
+  const sectionSlug = primary?.slug || (urlLocked ? blog.primaryRoute?.slug : routeAll[0]?.slug) || "section";
+  const finalSlug = slug.trim() || (urlLocked ? savedSlug : suggested) || "story-name";
+  const newPath = `/${sectionSlug}/news/${finalSlug}`;
+  const linkChanged = urlLocked && Boolean(savedPath) && newPath !== savedPath;
+  const origin = (import.meta.env.VITE_CLIENT_URL || "").replace(/\/+$/, "");
 
   useEffect(() => {      // keep the stored choice valid when the editor unselects the section that was primary
     if (!urlLocked && primary && (blog.primaryRoute?.id !== primary.id || blog.primaryRoute?.kind !== primary.kind)) setBlog((p) => ({ ...p, primaryRoute: { kind: primary.kind, id: primary.id } }));
@@ -297,7 +313,7 @@ const PublishForm = () => {
   const post = async (intent, { replaceFeatured, when, backdate } = {}) => {
     const endpoint = mode === "edit" && type === "guest-news" ? "/publish-guest-news" : mode === "edit" ? "/update-news" : "/create-news";
     const goesLive = intent === "publish" || (intent === "save" && isLiveStory);                 // only a story that is live can be featured
-    const form = buildForm(goesLive ? blog : { ...blog, feature: { enabled: false } }, { newsId: news_id, intent, replaceFeatured, when, backdate, urlLocked, regenerateSlug, canCredit: can("credit.give") });
+    const form = buildForm(goesLive ? blog : { ...blog, feature: { enabled: false } }, { newsId: news_id, intent, replaceFeatured, when, backdate, urlLocked, canEditSlug, regenerateSlug, canCredit: can("credit.give") });
     return httpClient.post(endpoint, form, { headers: { "Content-Type": "multipart/form-data" } });
   };
 
@@ -318,7 +334,7 @@ const PublishForm = () => {
   };
 
   const blocked = () => {
-    if (slugCheck.state === "taken") { toast.error("That link is already used by another story. Change it first."); return true; }
+    if (slugCheck.state === "taken" || slugCheck.state === "locked") { toast.error(slugCheck.message); return true; }
     return false;
   };
 
@@ -353,8 +369,10 @@ const PublishForm = () => {
         : isArchived ? "The story stays archived and off the website. Use “Publish again” when it should go back on."
           : editedAfterApproval ? "The story was already approved. Your changes need approval again before it is published."
             : isScheduledStory ? "The changes are saved and the story keeps its scheduled time."
-              : blog.feature?.enabled ? "It goes live now and is pinned at the top of the site as the featured story."
-                : sendNotification ? "It goes live now and a push notification is sent to readers." : isLiveStory ? "The changes are visible on the website right away. The story link stays the same." : "It goes live right away.",
+              : linkChanged ? `The link changes from ${savedPath} to ${newPath}. The old link will redirect. Do not switch back to the old link later.`
+                : blog.feature?.enabled ? "It goes live now and is pinned at the top of the site as the featured story."
+                  : isLiveStory ? "The changes are visible on the website right away. If you changed the link, the old one will redirect."
+                    : sendNotification ? "It goes live now and a push notification is sent to readers." : "It goes live right away.",
       tone: "primary", confirmLabel: t(verb),
     });
     if (!ok) return undefined;
@@ -509,7 +527,7 @@ const PublishForm = () => {
                   <p className="rounded-xl bg-warning-soft p-3 text-sm text-fg-muted">Choose a category or state - the story link needs one of them.</p>
                 ) : (
                   <>
-                    {!urlLocked && routeOptions.length > 1 && (
+                    {!slugLocked && routeOptions.length > 0 && (
                       <div role="radiogroup" aria-label="Primary section of the link" className="mb-3 flex flex-wrap gap-2">
                         {routeOptions.map((o) => {
                           const on = primary?.id === o.id && primary?.kind === o.kind;
@@ -523,17 +541,29 @@ const PublishForm = () => {
                       </div>
                     )}
                     <p className="break-all rounded-xl border border-line bg-surface px-3 py-2.5 font-mono text-xs text-fg-muted sm:text-sm">
-                      <span className="text-fg-subtle">{blog.slug || suggested || "story-name"}</span>
+                      {origin}<b className="text-fg">{newPath}</b>
                     </p>
-                    {!urlLocked && routeOptions.length > 1 && <p className="mt-2 text-xs text-fg-subtle">Primary section: <b className="text-fg">{primary?.name}</b>. Tap another one to change it.</p>}
-                    {urlLocked ? (
+                    <p className="mt-2 text-xs text-fg-subtle">Primary section: <b className="text-fg">{primary?.name || sectionSlug}</b></p>
+                    {linkChanged && (
+                      <p className="mt-2 rounded-xl bg-warning-soft p-3 text-xs text-fg-muted">
+                        Old link: <span className="break-all font-mono">{savedPath}</span><br />
+                        It will redirect to the new link. <b>Do not switch back to the old link later</b>, because some readers may get a redirect error.
+                      </p>
+                    )}
+                    {/* {!urlLocked && routeOptions.length > 1 && <p className="mt-2 text-xs text-fg-subtle">Primary section: <b className="text-fg">{primary?.name}</b>. Tap another one to change it.</p>} */}
+                    {slugLocked ? (
                       <p className="mt-2 flex items-start gap-1.5 text-xs text-fg-subtle"><Lock className="mt-0.5 size-3.5 shrink-0" />The link is locked because the story was published. It never changes, so Google and shared links keep working.</p>
                     ) : (
                       <div className="mt-3 space-y-1.5">
-                        <Field label="Story name in the link" hint="Suggested from the title. It is only a preview: nothing is saved until you use it or type your own. If you leave this empty, the link is made when the story is saved.">
+                        {urlLocked && (
+                          <p className="text-xs text-warning">
+                            This story is live. Change its link only to correct a mistake.
+                          </p>
+                        )}
+                        <Field label="Story name in the link" hint={urlLocked ? "Change it only to correct a mistake. Leaving it empty keeps the current link." : "Suggested from the title. It is only a preview: nothing is saved until you use it or type your own. If you leave this empty, the link is made when the story is saved."}>
                           <div className="flex items-center gap-2">
                             <div className="min-w-0 flex-1">
-                              <Input value={slug} maxLength={300} placeholder={slugBusy ? "Making the link…" : suggested || "story-name"} className="font-mono"
+                              <Input value={slug} maxLength={300} placeholder={urlLocked ? "Empty keeps the current link" : slugBusy ? "Making the link…" : suggested || "story-name"} className="font-mono"
                                 onChange={(e) => onSlugInput(e, (v) => update({ slug: v }), false)} />
                             </div>
                             {!slug.trim() && suggested && (
@@ -546,7 +576,7 @@ const PublishForm = () => {
                             {slugCheck.state === "checking" ? "Checking…" : slugCheck.message}
                           </p>
                         )}
-                        {!isNewStory && blog.slug && title && (
+                        {!urlLocked && !isNewStory && blog.slug && title && (
                           <label className="flex cursor-pointer items-center gap-2 text-xs text-fg-muted">
                             <input type="checkbox" checked={regenerateSlug} onChange={(e) => setRegenerateSlug(e.target.checked)} />
                             Rebuild the link from the new title when I save (only if the story name above is empty)

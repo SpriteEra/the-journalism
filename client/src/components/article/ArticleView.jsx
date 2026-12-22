@@ -22,13 +22,16 @@ export default async function ArticleView({ data }) {
   const { article, seo } = data;
 
   const route = article.primaryRoute || {};
-  const section = route.kind === "state"
-    ? (article.state || []).find((s) => s.slug === route.slug)
-    : (article.category || []).find((c) => c.slug === route.slug) || article.category?.[0];
+  const list = route.kind === "state" ? article.state : route.kind === "subCategory" ? article.subCategory : article.category;
+  const primary = (list || []).find((s) => s.slug === route.slug);
+  const section = primary || article.category?.[0];
   const sectionName = section?.name || section?.displayName || section?.state;
 
   const breadcrumb = [{ label: "होम", href: "/" }];
-  if (sectionName) breadcrumb.push({ label: sectionName, href: categoryPath(route.slug || section?.slug) });
+  if (sectionName) {
+    const href = primary && route.kind === "state" ? `/state/${section.slug}` : categoryPath(section.slug);
+    breadcrumb.push({ label: sectionName, href });
+  }
 
   const topics = (article.tags || []).map((t) => ({ label: t.title, href: topicPath(t.slug) }));
 
