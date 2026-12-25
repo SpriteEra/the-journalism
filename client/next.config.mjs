@@ -9,10 +9,26 @@ const nextConfig = {
 
   images: {
     remotePatterns: [
-      { protocol: "https", hostname: "i.ytimg.com", pathname: "/vi/**" },
-      { protocol: "https", hostname: "img.vajraled.com", pathname: "/image/**" },
-      { protocol: "https", hostname: "img.thejournalism.news", pathname: "/image/**" },
-      { protocol: "http", hostname: "localhost" },
+      {
+        protocol: "https",
+        hostname: "i.ytimg.com",
+        pathname: "/vi/**"
+      },
+      {
+        protocol: "https",
+        hostname: "cdn.thejournalism.news",
+        pathname: "/image/**"
+      },
+      {
+        protocol: "https",
+        hostname: "img.thejournalism.news",
+        pathname: "/image/**"
+      },
+      {
+        protocol: "http",
+        hostname: "localhost"
+
+      },
     ],
   },
 
