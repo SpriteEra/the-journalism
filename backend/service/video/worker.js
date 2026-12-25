@@ -45,6 +45,19 @@ const run = async (job) => {
             VideoJob.updateOne({ _id: job._id }, { progress }).catch(() => { });
         });
         if (job.kind === 'news') {
+            const originalSize = (await fs.promises.stat(job.inputPath)).size;
+            const compressedSize = (await fs.promises.stat(output)).size;
+
+            // NEW: the new file is not smaller, so keep the old video
+            if (compressedSize >= originalSize && job.rawUrl) {
+                await VideoJob.updateOne({ _id: job._id }, {
+                    url: job.rawUrl, progress: 100,
+                    originalSize, compressedSize: originalSize,
+                    cleaned: true,   // stops the old video being deleted later
+                });
+                return await finish(job, 'done');
+            }
+
             const uploaded = await uploadVideoFromPath(output, 'news-video.mp4', 'video/mp4');   // R2 or the img server
             const url = uploaded?.url || uploaded?.downloadUrl;
             if (!url) throw new Error(uploaded?.message || 'Video storage returned no url');
@@ -55,8 +68,7 @@ const run = async (job) => {
             }
 
             await VideoJob.updateOne({ _id: job._id }, {
-                url, progress: 100,
-                originalSize: (await fs.promises.stat(job.inputPath)).size, compressedSize: (await fs.promises.stat(output)).size,
+                url, progress: 100, originalSize, compressedSize,
             });
             return await finish(job, 'done');
         }
