@@ -4,13 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronUp, ChevronDown, Volume2, VolumeX, Share2, Play } from "lucide-react";
-
-const getYouTubeId = (url = "") => {
-    const m = url.match(
-        /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/
-    );
-    return m ? m[1] : null;
-};
+import ShortSlide, { getYouTubeId } from "@/components/ShortSlide";
 
 const WhatsAppIcon = ({ className }) => (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -27,23 +21,6 @@ const YouTubeIcon = ({ className }) => (
         <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z" />
     </svg>
 );
-
-// YouTube IFrame Player API: one script load, then mute / unMute / pause / play are real player calls (no reload)
-let ytApiPromise;
-const loadYT = () => {
-    if (typeof window === "undefined") return Promise.reject(new Error("no window"));
-    if (window.YT?.Player) return Promise.resolve(window.YT);
-    if (!ytApiPromise) {
-        ytApiPromise = new Promise((resolve) => {
-            const prevReady = window.onYouTubeIframeAPIReady;
-            window.onYouTubeIframeAPIReady = () => { prevReady?.(); resolve(window.YT); };
-            const s = document.createElement("script");
-            s.src = "https://www.youtube.com/iframe_api";
-            document.head.appendChild(s);
-        });
-    }
-    return ytApiPromise;
-};
 
 const glass =
     "border border-white/20 bg-white/10 backdrop-blur-md text-white transition hover:bg-white/25 active:scale-95";
@@ -67,15 +44,10 @@ const ShortsViewer = ({ items: firstItems = [], startId }) => {
     const [index, setIndex] = useState(initial);
     const [muted, setMuted] = useState(true);
     const [paused, setPaused] = useState(false);
-    const [ready, setReady] = useState(false);
-    const [visible, setVisible] = useState(false);
     const [mounted, setMounted] = useState(false);
     const [copied, setCopied] = useState(false);
     const [loading, setLoading] = useState(false);
 
-    const ytHostRef = useRef(null);
-    const playerRef = useRef(null);
-    const videoRef = useRef(null);
     const lastWheel = useRef(0);
     const touchY = useRef(null);
     const fetching = useRef(false);
@@ -86,65 +58,8 @@ const ShortsViewer = ({ items: firstItems = [], startId }) => {
     const next = items[index + 1];
     const ytId = item?.youtubeId || getYouTubeId(item?.videoUrl);
     const ytWatchUrl = ytId ? `https://www.youtube.com/shorts/${ytId}` : null;
-    // Seeds the mute state of each new YouTube player; later mute / unmute go through the player API (no reload).
-    const mutedRef = useRef(true);
-
-    // YouTube short: create ONE player per short and keep it. Muting never touches the iframe.
-    useEffect(() => {
-        if (!ytId || !mounted) return undefined;
-        let cancelled = false;
-        let player;
-        loadYT()
-            .then((YT) => {
-                const host = ytHostRef.current;
-                if (cancelled || !host) return;
-                host.innerHTML = "";
-                const el = document.createElement("div");
-                host.appendChild(el);
-                player = new YT.Player(el, {
-                    host: "https://www.youtube-nocookie.com",
-                    videoId: ytId,
-                    playerVars: {
-                        autoplay: 1,
-                        mute: mutedRef.current ? 1 : 0,
-                        controls: 0,
-                        loop: 1,
-                        playlist: ytId,
-                        playsinline: 1,
-                        rel: 0,
-                        modestbranding: 1,
-                    },
-                    events: {
-                        onStateChange: (e) => { if (e.data === 1) setReady(true); },   // 1 = playing
-                    },
-                });
-                playerRef.current = player;
-            })
-            .catch(() => { });
-        return () => {
-            cancelled = true;
-            playerRef.current = null;
-            try { player?.destroy(); } catch { /* host already removed */ }
-        };
-    }, [ytId, index, mounted]);
 
     useEffect(() => setMounted(true), []);
-
-    // a short stored only as an HLS stream (.m3u8): Safari plays it natively, other browsers through hls.js
-    useEffect(() => {
-        const v = videoRef.current;
-        if (!v || ytId || item?.videoUrl || !item?.hlsUrl) return undefined;
-        if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = item.hlsUrl; return undefined; }
-        let hls;
-        let cancelled = false;
-        import("hls.js").then(({ default: Hls }) => {
-            if (cancelled || !Hls.isSupported()) return;
-            hls = new Hls();
-            hls.loadSource(item.hlsUrl);
-            hls.attachMedia(v);
-        });
-        return () => { cancelled = true; hls?.destroy(); };
-    }, [item?.hlsUrl, item?.videoUrl, ytId, index, mounted]);
 
     const go = useCallback(
         (dir) =>
@@ -193,13 +108,8 @@ const ShortsViewer = ({ items: firstItems = [], startId }) => {
             });
     }, [index, items, item, next]);
 
-    useEffect(() => {
-        setPaused(false);
-        setReady(false);
-        setVisible(false);
-        const id = setTimeout(() => setVisible(true), 20);
-        return () => clearTimeout(id);
-    }, [index]);
+    // every new short starts playing
+    useEffect(() => setPaused(false), [index]);
 
     useEffect(() => {
         if (!item) return;
@@ -222,27 +132,11 @@ const ShortsViewer = ({ items: firstItems = [], startId }) => {
         };
     }, [go, close]);
 
-    /* ---------- player controls ---------- */
-    const toggleMute = () => {
-        const n = !muted;
-        setMuted(n);
-        mutedRef.current = n;
-        if (ytId) {
-            if (n) playerRef.current?.mute?.();
-            else playerRef.current?.unMute?.();
-        }
-        else if (videoRef.current) videoRef.current.muted = n;
-    };
-
-    const togglePlay = () => {
-        const n = !paused;
-        setPaused(n);
-        if (ytId) {
-            if (n) playerRef.current?.pauseVideo?.();
-            else playerRef.current?.playVideo?.();
-        }
-        else if (videoRef.current) n ? videoRef.current.pause() : videoRef.current.play();
-    };
+    /* ---------- player controls (ShortSlide reacts to these) ---------- */
+    const toggleMute = () => setMuted((m) => !m);
+    const togglePlay = () => setPaused((p) => !p);
+    // first tap turns the sound on, later taps pause / resume
+    const onTap = () => (muted && !paused ? setMuted(false) : togglePlay());
 
     /* ---------- share ---------- */
     const shareUrl = () => `${window.location.origin}/shorts/${item.id}`;
@@ -338,47 +232,30 @@ const ShortsViewer = ({ items: firstItems = [], startId }) => {
                     onTouchEnd={onTouchEnd}
                     className="relative h-[100dvh] w-screen overflow-hidden bg-black sm:h-[88vh] sm:w-auto sm:aspect-[9/16] sm:rounded-3xl sm:ring-1 sm:ring-white/15 sm:shadow-[0_0_80px_rgba(255,255,255,0.08)]"
                 >
-                    <div
-                        key={item.id}
-                        className={`absolute inset-0 transition-all duration-300 motion-reduce:transition-none ${visible ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"
-                            }`}
-                    >
-                        {/* poster = LCP element, in server HTML */}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                            src={item.image}
-                            alt={item.title}
-                            fetchPriority="high"
-                            className={`absolute inset-0 size-full object-cover transition-opacity duration-300 ${ready ? "opacity-0" : "opacity-100"
-                                }`}
-                        />
-
-                        {mounted &&
-                            (ytId ? (
-                                <div
-                                    ref={ytHostRef}
-                                    key={`${ytId}-${index}`}
-                                    className="pointer-events-none absolute inset-0 size-full [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:size-full"
-                                />
-                            ) : (
-                                <video
-                                    ref={videoRef}
-                                    src={item.videoUrl || undefined}
-                                    poster={item.image}
-                                    autoPlay
-                                    loop
+                    {/* no key here: the preloaded slide must stay mounted when the index changes */}
+                    <div className="absolute inset-0">
+                        {mounted ? (
+                            [item, next].filter(Boolean).map((s) => (
+                                <ShortSlide
+                                    key={s.id}
+                                    item={s}
+                                    active={s.id === item.id}
                                     muted={muted}
-                                    playsInline
-                                    onPlaying={() => setReady(true)}
-                                    className="absolute inset-0 size-full object-cover"
+                                    paused={paused}
+                                    onSoundBlocked={() => setMuted(true)}
                                 />
-                            ))}
+                            ))
+                        ) : (
+                            // poster in server HTML, so something shows at once
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={item.image} alt={item.title} fetchPriority="high" className="absolute inset-0 size-full object-cover" />
+                        )}
 
-                        {/* tap to pause / resume */}
+                        {/* tap: sound on, then pause / resume */}
                         <button
                             type="button"
-                            onClick={togglePlay}
-                            aria-label={paused ? "चलाएं" : "रोकें"}
+                            onClick={onTap}
+                            aria-label={paused ? "चलाएं" : muted ? "आवाज़ चालू करें" : "रोकें"}
                             className="absolute inset-0 size-full"
                         >
                             {paused && (
@@ -436,7 +313,7 @@ const ShortsViewer = ({ items: firstItems = [], startId }) => {
                                             href={ytWatchUrl}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            onClick={() => { if (!paused) togglePlay(); }}   // optional: pause here while YouTube opens
+                                            onClick={() => setPaused(true)} // pause here while YouTube opens
                                             aria-label="YouTube पर देखें"
                                             title="View on YouTube"
                                             className="group relative flex size-11 items-center justify-center rounded-full bg-red-600 text-white shadow transition hover:bg-red-700 active:scale-95"

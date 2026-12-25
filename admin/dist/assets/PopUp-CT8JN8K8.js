@@ -1,1 +1,0 @@
-import{j as i,ai as l}from"./index-C5lGEQtX.js";const r=({isOpen:o,onClose:s,children:p,heading:a="PopUp",classes:t="",size:e="lg"})=>i.jsx(l,{open:o,onClose:s,title:a,size:e,className:t,children:p});export{r as P};

@@ -32,9 +32,11 @@ export const getTrashData = tryCatch(async (req, res, next) => {
     page = parseInt(page);
     limit = parseInt(limit);
 
+    const total = await Trash.countDocuments(query);
+
     const trashDocs = await Trash.find(query)
         .sort({ createdAt: -1 })
-        .populate("deletedBy", "username fullName email") // make sure user info comes in
+        .populate("deletedBy", "username fullName email")
         .skip((page - 1) * limit)
         .limit(limit)
         .lean();
@@ -102,7 +104,7 @@ export const getTrashData = tryCatch(async (req, res, next) => {
 
     res.status(200).json({
         success: true,
-        count: populatedTrash.length,
+        count: total,
         data: populatedTrash,
         page,
         limit,

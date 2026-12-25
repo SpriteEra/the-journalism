@@ -5,13 +5,12 @@ import toast from "react-hot-toast";
 import httpClient from "../../api/httpClient.js";
 import { formatDate } from "../../utils/utils";
 import Confirmation from "../../utils/Confirmation";
-import Pagination from "../../utils/Pagination";
 import AsyncWrapper from "../../utils/AsyncWrapper";
 import { handleImageError } from "../../utils/imageError.js";
 import { useFetchTrash } from "../../hooks/trash.js";
 import TrashItemDetailPanel from "../../components/TrashItemDetailPanel.jsx";
 import UpdateStackPanel from "../../components/UpdateStack.jsx";
-import { Button, Card, EmptyState, PageHeader } from "../../components/ui";
+import { Button, Card, EmptyState, PageHeader, Pagination } from "../../components/ui";
 import { useQueryClient } from "@tanstack/react-query";
 
 const RETENTION_DAYS = 30;
@@ -74,6 +73,10 @@ const Trash = () => {
     setSearchParams({ page });
     scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [page]);
+
+  useEffect(() => {
+    if (!isFetching && page > 1 && data?.data?.length === 0) setPage(page - 1);
+  }, [data, isFetching, page]);
 
   return (
     <>
@@ -174,7 +177,13 @@ const Trash = () => {
           </div>
 
           <div className="shrink-0 overflow-x-auto border-t border-line bg-surface px-3 py-3 sm:px-4">
-            <Pagination totalItems={data?.count} itemsPerPage={itemsPerPage} defaultCurrent={1} current={page} onChange={(val) => setPage(val)} isLoading={isPending} />
+            <Pagination
+              page={page}
+              total={data?.count ?? 0}
+              limit={itemsPerPage}
+              onPage={setPage}
+              className="shrink-0 border-t border-line bg-surface"
+            />
           </div>
         </Card>
       </div>
