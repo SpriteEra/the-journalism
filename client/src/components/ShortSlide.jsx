@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 export const getYouTubeId = (url = "") => {
-    const m = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);
+    const m = (url || "").match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);
     return m ? m[1] : null;
 };
 
@@ -22,6 +22,7 @@ const loadYT = () => {
     return ytApiPromise;
 };
 
+/** One short. The upcoming one is mounted too (active = false), so it loads before the user reaches it. */
 export default function ShortSlide({ item, active, muted, paused, onSoundBlocked }) {
     const ytId = item.youtubeId || getYouTubeId(item.videoUrl);
     const [ready, setReady] = useState(false);
@@ -31,6 +32,7 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
     const state = useRef({});
     state.current = { active, muted, paused };
 
+    // make the player match the latest active / muted / paused values
     const sync = () => {
         const { active, muted, paused } = state.current;
         const play = active && !paused;
@@ -39,7 +41,8 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
             const p = playerRef.current;
             if (!p) return;
             if (!play) return p.pauseVideo();
-            muted ? p.mute() : p.unMute();
+            if (muted) p.mute();
+            else p.unMute();
             p.playVideo();
         } else {
             const v = videoRef.current;
@@ -48,14 +51,14 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
             v.muted = muted;
             v.play().catch((err) => {
                 if (err.name !== "NotAllowedError" || v.muted) return;
-                v.muted = true;          // browser blocked sound
+                v.muted = true; // the browser blocked sound
                 onSoundBlocked();
                 v.play().catch(() => { });
             });
         }
     };
 
-    // YouTube player: created once, also for the upcoming short
+    // YouTube player: created once per short, also for the upcoming one
     useEffect(() => {
         if (!ytId) return undefined;
         let cancelled = false;
@@ -71,9 +74,9 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
                 events: {
                     onReady: (e) => { playerRef.current = e.target; sync(); },
                     onStateChange: (e) => {
-                        if (e.data !== 1) return;               // 1 = playing
-                        if (state.current.active) setReady(true);
-                        else { e.target.pauseVideo(); e.target.seekTo(0, true); }  // loaded, now wait
+                        if (e.data !== 1) return; // 1 = playing
+                        if (state.current.active) setTimeout(() => state.current.active && setReady(true), 400); // hide YouTube's start flash
+                        else { e.target.pauseVideo(); e.target.seekTo(0, true); } // loaded, now wait
                     },
                 },
             });
@@ -81,15 +84,15 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
         return () => {
             cancelled = true;
             playerRef.current = null;
-            player?.destroy();
+            try { player?.destroy(); } catch { /* already removed */ }
         };
     }, [ytId]);
 
-    // HLS videos
+    // HLS videos (.m3u8)
     useEffect(() => {
         const v = videoRef.current;
         if (!v || ytId || item.videoUrl || !item.hlsUrl) return undefined;
-        if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = item.hlsUrl; return undefined; }
+        if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = item.hlsUrl; sync(); return undefined; }
         let hls;
         let cancelled = false;
         import("hls.js").then(({ default: Hls }) => {
@@ -106,6 +109,8 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
         if (!active) {
             setReady(false);
             if (videoRef.current) videoRef.current.currentTime = 0;
+            playerRef.current?.mute();       // silence first, so seeking back makes no sound
+            playerRef.current?.pauseVideo();
             playerRef.current?.seekTo(0, true);
         }
         sync();
@@ -128,7 +133,12 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
                 />
             )}
             {/* poster stays until the video is playing */}
-            <img src={item.image} alt={item.title} className={`absolute inset-0 size-full object-cover transition-opacity duration-200 ${ready ? "opacity-0" : "opacity-100"}`} />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+                src={item.image}
+                alt={item.title}
+                className={`absolute inset-0 size-full object-cover transition-opacity duration-200 ${ready ? "opacity-0" : "opacity-100"}`}
+            />
         </div>
     );
 }
