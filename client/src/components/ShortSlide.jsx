@@ -75,7 +75,7 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
                     onReady: (e) => { playerRef.current = e.target; sync(); },
                     onStateChange: (e) => {
                         if (e.data !== 1) return; // 1 = playing
-                        if (state.current.active) setReady(true);
+                        if (state.current.active) setTimeout(() => state.current.active && setReady(true), 400); // hide YouTube's start flash
                         else { e.target.pauseVideo(); e.target.seekTo(0, true); } // loaded, now wait
                     },
                 },
@@ -109,6 +109,8 @@ export default function ShortSlide({ item, active, muted, paused, onSoundBlocked
         if (!active) {
             setReady(false);
             if (videoRef.current) videoRef.current.currentTime = 0;
+            playerRef.current?.mute();       // silence first, so seeking back makes no sound
+            playerRef.current?.pauseVideo();
             playerRef.current?.seekTo(0, true);
         }
         sync();
