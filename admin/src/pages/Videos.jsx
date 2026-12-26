@@ -145,7 +145,7 @@ const Videos = () => {
     <RowActions
       row={item}
       share={{
-        url: (r) => `${import.meta.env.VITE_CLIENT_URL}/video/${r.slug || r.news_id}`,
+        url: (r) => `${import.meta.env.VITE_CLIENT_URL}/videos/${r.slug || r.news_id}`,
         title: (r) => r.title,
       }}
       actions={[

@@ -5,9 +5,9 @@ const DEFAULT_PATHS = {
     category: '/category/:slug',
     state: '/state/:slug',
     district: '/district/:slug',
-    tag: '/tag/:slug',
+    tag: '/topic/:slug',
     live: '/live/:slug',
-    video: '/video/:id',
+    video: '/videos/:id',
     short: '/shorts/:slug',
     videoItem: '/videos/:slug',
 };
